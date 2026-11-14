@@ -4,6 +4,10 @@
 另有 mix：A、B 兩個帳各放一半資金的淨值），C＝處置期間（"c"，mix 是三個帳各放三分之一）。下面的說明三套都適用，
 B、C 的實盤追蹤從 LIVE_FROM_B／LIVE_FROM_C 開始，B 還要 events/、C 還要 disposal/。
 
+另外有一條**候選版**的追蹤（"cand"）：A 的價格條件從創 60 日新高換成創 250 日新高，其餘照 A，各跑各的帳。
+只寫進資料檔、頁面不顯示，也不影響上面三套的任何欄位；"base" 是定案的 A 從同一天重新起算的帳，給它當對照
+（A 自己的實盤追蹤起點比較早，手上已經有持股，不能直接比）。
+
     python scripts/build_strategy.py
 
 規則與算式在 scripts/strategy.py（回測 backtest_strategy.py 用同一份）。這支只讀網站上的資料
@@ -34,6 +38,8 @@ from gooaye import SITE, load
 LIVE_FROM = "2026-10-19"
 LIVE_FROM_B = "2026-11-16"      # 策略 B（好財報 ＋ 開高）的實盤追蹤從這天開盤開始
 LIVE_FROM_C = "2026-11-16"      # 策略 C（處置期間）
+LIVE_FROM_CAND = "2026-11-16"   # 候選版（創 250 日新高＋營收創高）。要起點前 250 個交易日的資料，
+                                # 網站只留 730 天，大約 2027-11 起算不出來——到那之前要決定採不採用
 YEAR = 250
 OUT = os.path.join(SITE, "strategy.json")
 TPE = timezone(timedelta(hours=8))
@@ -304,6 +310,25 @@ def main() -> int:
     ys = max(70, T - YEAR)
     yr, year = yearly(S.run, sig, ys)
 
+    # ---- 候選版：創 250 日新高 ＋ 營收創高（背景追蹤，頁面不顯示；base 是定案的 A 從同一天起算）
+    sigx = S.signals_cand(D)
+    live_x, staying_x, _, lx = track(S.run, sigx, LIVE_FROM_CAND)
+    base_x = track(S.run, sig, LIVE_FROM_CAND)[0]
+    free_x = max(0, cap - len(staying_x))
+    signals_x, n_buy_x = [], 0
+    for k in sorted(np.nonzero(sigx[last])[0], key=lambda k: -np.nan_to_num(D.ret20[last, k])):
+        held = k in staying_x
+        buy = not held and n_buy_x < free_x
+        n_buy_x += buy
+        signals_x.append(row(k, {"close": float(D.RC[last, k]), "r20": pct(D.ret20[last, k]),
+                                 "held": held, "buy": bool(buy)}))
+    cand_out = {
+        "name": f"創 {S.CAND_HIGH} 日新高 ＋ 營收創新高", "rule": {**S.RULE, "high": S.CAND_HIGH},
+        "signals": signals_x, "free": free_x, "live": live_x, "base": base_x,
+        "year": yearly(S.run, sigx, ys)[1],
+        "dropped": [D.codes[k] for k in np.nonzero(sig[last] & ~sigx[last])[0]],     # 今天 A 有、候選版沒有的
+    }
+
     # ---- 策略 B：好財報 ＋ 開高（規則在 strategy.py 的 RULE_B；多空開關跟 A 同一個）
     sigb, info = S.signals_b(D)
     live_b, staying_b, res_b, lb = track(S.run_b, sigb, LIVE_FROM_B)
@@ -368,6 +393,7 @@ def main() -> int:
         "signals": signals, "free": free, "regime": regime,
         "live": live, "year": year, "research": RESEARCH,
         "b": b, "c": c,
+        "cand": cand_out,
     }
     with open(OUT, "w", encoding="utf-8") as f:
         json.dump(out, f, ensure_ascii=False, separators=(",", ":"))
@@ -377,6 +403,11 @@ def main() -> int:
           f"{'，' + str(ls.get('ret')) + '% vs 0050 ' + str(ls.get('bret')) + '%' if ls else ''}；"
           f"{'多頭' if bull else '空頭'}（0050 距 {n} 日線 {regime['gap']}%）；"
           f"近一年 {year['stats']['ret']}% vs 0050 {year['stats']['bret']}%")
+    lsx, lsx0 = live_x.get("stats") or {}, base_x.get("stats") or {}
+    print(f"  候選（創 {S.CAND_HIGH} 日新高＋營收創高，不顯示）：訊號 {len(signals_x)} 檔（A 多出 {len(cand_out['dropped'])} 檔）；"
+          f"實盤{'自 ' + LIVE_FROM_CAND if lx is not None else '尚未開始（' + LIVE_FROM_CAND + ' 起）'}"
+          f"{'，' + str(lsx.get('ret')) + '% vs 同日起算的 A ' + str(lsx0.get('ret')) + '%、0050 ' + str(lsx.get('bret')) + '%' if lsx else ''}；"
+          f"近一年 {cand_out['year']['stats']['ret']}%")
     lsb = live_b.get("stats") or {}
     print(f"  B（好財報＋開高）：訊號 {len(signals_b)} 檔，明天空位 {free_b}、要買 {n_buy_b} 檔；"
           f"實盤{'自 ' + LIVE_FROM_B if lb is not None else '尚未開始（' + LIVE_FROM_B + ' 起）'}"

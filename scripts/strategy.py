@@ -175,6 +175,20 @@ def signals(D: Data):
     return D.NEWHI & D.REVHI & D.LIQ
 
 
+CAND_HIGH = 250          # 候選版的價格條件：創幾日新高（其餘跟 RULE 一樣）
+
+
+def signals_cand(D: Data):
+    """候選版（只在背景追蹤，不是定案）：價格條件從創 60 日新高收緊成創 250 日新高，其餘照 A。
+    出處在 BACKTEST.md「純動能（只看股價）拉到 17 年」：創 60 日新高但離一年高點還遠的那一成訊號是拖累。
+    資料不滿 250 個交易日的日子沒有訊號"""
+    n = CAND_HIGH
+    hi = np.full((D.T, D.N), np.nan)
+    for i in range(n - 1, D.T):
+        hi[i] = np.nanmax(D.ACf[i - n + 1:i + 1], 0)
+    return np.isfinite(D.AC) & (D.ACf >= hi) & D.REVHI & D.LIQ
+
+
 def simulate(D: Data, sig, start: int, end: int | None = None, hold=None, K=None, delay=0,
              order="ret20", skip_limit=True, seed=None, rand_n=None, exit=None,
              regime=None, exit_bear=None, K_bear=None, bear_idle="0050"):
