@@ -10,8 +10,8 @@
 手機上不可能為了一條線抓那麼多。所以這裡先把逐週資料轉置成「一檔一個檔」，
 前端只抓它要的那一檔（幾 KB）。
 
-只有進過本站排行（daily/ 的前 300 名）的個股才出檔 —— 那也正是前端唯一走得到
-個股頁的那些代號。集保那份 CSV 涵蓋三千多檔，其餘兩千檔出了檔也沒有人點得到。
+出檔的是「進過本站排行的」加上「close/ 最近一天有四價的」（全部上市櫃）——
+2026-12 起個股頁全市場都開得了。集保那份 CSV 還有興櫃、未上市的，那些不出。
 
 ## 轉置檔每次都要整個重寫
 
@@ -48,12 +48,18 @@ def why_of(payload: dict) -> str:
 
 
 def tracked_codes() -> set:
-    """曾經進過排行（daily/ 前 300 名）的所有代號，取自 history/all/*.json。"""
+    """曾經進過排行（history/all/*.json）的代號，加上 close/ 最近一天有四價的全部上市櫃代號。"""
     codes = set()
     year_dir = twse.HISTORY_DIR / "all"
     for path in sorted(year_dir.glob("*.json")):
         payload = holders.read_json(path)
         codes.update((payload.get("stocks") or {}).keys())
+    if not codes:
+        return codes                     # history/ 還沒建，呼叫端會停下來
+    for market in ("twse", "tpex"):
+        days = sorted((twse.CLOSE_DIR / market).glob("*.json"))
+        if days:
+            codes.update(((holders.read_json(days[-1]) or {}).get("c") or {}).keys())
     return codes
 
 
