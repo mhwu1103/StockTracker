@@ -94,6 +94,12 @@ PRICE_UP = 5.0           # 報價近三個月中位數 ≥ 5%：價漲
 BAND_YEARS = 5
 MIN_YEARS = 3            # 至少三年的區間才評價
 MIN_SAMPLES = 6          # 一年至少六個月底有本益比，那一年才算數
+# 獲利高峰／崩落的警示（BACKTEST.md 2026-12-19 正常化本益比那一輪）：現在的近四季 EPS 跟
+# 過去 EPS_WINDOW 個月（每月底的近四季 EPS，虧損當 0）的平均比。表面本益比低、但 EPS 是平均
+# 兩倍以上的，之後半年到一年兩段都輸；EPS 不到平均一半的，正常化本益比看起來便宜，一樣輸。
+EPS_WINDOW = 36
+EPS_PEAK = 2.0
+EPS_FALL = 0.5
 PE_MAX = 150             # 本益比超過這個，是獲利接近零時的雜訊，不當成區間的一部分
 GROWTH_MIN = 10.0        # 近三月營收年增 ≥ 10% 才拿來粗估明年本益比
 GROWTH_MAX = 100.0       # 超過一倍的不拿來粗估：那是景氣循環的谷底反彈（記憶體年增六七倍），
@@ -518,15 +524,28 @@ def main() -> int:
     rivers = write_river(pe_hist, stocks)
 
     # ---- 全市場本益比排行：只放最新一天的表，前端排序、篩市場與產業 ----
-    # [代號, 名稱, 市場 t/o, 本益比, 殖利率, 股淨比, 產業]；虧損（沒有本益比）的不放
+    # [代號, 名稱, 市場 t/o, 本益比, 殖利率, 股淨比, 產業, 現在 EPS ÷ 過去平均 EPS]；虧損（沒有本益比）的不放。
+    # 最後一欄要過去 EPS_WINDOW 個月每個月都有紀錄才算，否則是 null
     pe_all = []
     for market, rows in pe_hist.items():
         if not rows:
             continue
+        window = rows[-EPS_WINDOW:] if len(rows) >= EPS_WINDOW else []
         for code, (pe, yld, pb, *_) in sorted(rows[-1][2].items()):
-            if pe and pe > 0:
-                pe_all.append([code, names.get(code), "t" if market == "twse" else "o",
-                               pe, yld or None, pb or None, industry.get(code)])
+            if not (pe and pe > 0):
+                continue
+            ratio = None
+            if window and all(code in tbl for _, _, tbl in window):
+                eps = []
+                for _, _, tbl in window:
+                    p_, _, _, c_ = (tbl[code] + [None] * 4)[:4]
+                    eps.append(c_ / p_ if p_ and p_ > 0 and c_ else 0.0)
+                now_px = rows[-1][2][code][3] if len(rows[-1][2][code]) > 3 else None
+                avg = sum(eps) / len(eps)
+                if avg > 0 and now_px:
+                    ratio = round(now_px / pe / avg, 2)
+            pe_all.append([code, names.get(code), "t" if market == "twse" else "o",
+                           pe, yld or None, pb or None, industry.get(code), ratio])
 
     mv = market_view(taiex, bars, dates)
     twse.write_json(OUT_PATH, {
@@ -546,6 +565,7 @@ def main() -> int:
             "bandYears": BAND_YEARS, "minYears": MIN_YEARS, "growthMin": GROWTH_MIN,
             "growthMax": GROWTH_MAX,
             "peMax": PE_MAX,
+            "epsWindow": EPS_WINDOW, "epsPeak": EPS_PEAK, "epsFall": EPS_FALL,
             "kdLow": KD_LOW, "kdPause": KD_PAUSE, "kdHigh": KD_HIGH, "yieldPrice": YIELD_PRICE,
         },
     })
@@ -559,7 +579,9 @@ def main() -> int:
           f"動用 {mv['tranches']['used']}/{TRANCHES} 份；台積電訊號 {mv['tsmcSignal']}；盤整 {mv['box']}")
     print(f"  個股 {len(stocks)} 檔：" + "、".join(f"{k} {v}" for k, v in lv.items()))
     print(f"  量價齊揚的子族群：" + "、".join(r["s"] for r in theme_rows if {"vol", "price"} <= set(r["tags"])))
-    print(f"  KD 訊號 {len(kd_rows)} 檔；本益比河流圖 {rivers} 檔；全市場本益比 {len(pe_all)} 檔")
+    print(f"  KD 訊號 {len(kd_rows)} 檔；本益比河流圖 {rivers} 檔；全市場本益比 {len(pe_all)} 檔"
+          f"（獲利高峰 {sum(1 for r in pe_all if r[7] is not None and r[7] > EPS_PEAK)}、"
+          f"崩落 {sum(1 for r in pe_all if r[7] is not None and r[7] < EPS_FALL)}）")
     return 0
 
 

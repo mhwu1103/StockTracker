@@ -68,6 +68,12 @@ const PE_MARKETS = [
   { value: 'o', label: '上櫃' },
 ];
 
+const PE_FLAGS = [
+  { value: 'all', label: '全部' },
+  { value: 'clean', label: '排除警示' },
+  { value: 'flag', label: '只看警示' },
+];
+
 const PE_PAGE = 100;          // 一次畫幾列；全市場一千多列一次畫完，手機會卡
 
 const TAG = {
@@ -95,6 +101,7 @@ const state = {
   peSort: 'asc',
   peMk: 'all',
   peInd: '',
+  peFlag: 'all',
   peN: PE_PAGE,
   peMonth: null,       // null = 最新
   bt: undefined,       // 回測資料：undefined 還沒載、null 載不到
@@ -175,6 +182,7 @@ const KEYS = {
   h: 'stocktracker.valueh',
   peSort: 'stocktracker.valuepesort',
   peMk: 'stocktracker.valuepemk',
+  peFlag: 'stocktracker.valuepeflag',
 };
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -450,13 +458,28 @@ function peView(d) {
   }
   const nowPe = new Map(all.map((r) => [r[0], r[3]]));
   const inds = [...new Set(all.map((r) => r[6]).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'zh-Hant'));
-  const rows = src ? src.rows.filter(([, , mk, , , , ind]) =>
-    (state.peMk === 'all' || mk === state.peMk) && (!state.peInd || ind === state.peInd)) : [];
+  // 獲利高峰／崩落：現在 EPS ÷ 過去 epsWindow 個月平均（只有最新那天有，過去月份不算）
+  const r = d.rules;
+  const flagOf = (ratio) => (ratio === null || ratio === undefined ? null
+    : ratio > r.epsPeak ? 'peak' : ratio < r.epsFall ? 'fall' : null);
+  const flagOn = !month;
+  const rows = src ? src.rows.filter(([, , mk, , , , ind, ratio]) =>
+    (state.peMk === 'all' || mk === state.peMk) && (!state.peInd || ind === state.peInd)
+    && (!flagOn || state.peFlag === 'all' || (state.peFlag === 'flag') === Boolean(flagOf(ratio)))) : [];
   rows.sort((a, b) => (state.peSort === 'desc' ? b[3] - a[3] : a[3] - b[3]) || a[0].localeCompare(b[0]));
   const shown = rows.slice(0, state.peN);
   const peMax = d.rules.peMax;
 
-  const line = ([code, name, mk, pe, yld, pb, ind], i) => {
+  const yrs = Math.round(r.epsWindow / 12);
+  const flagText = (ratio) => {
+    const f = flagOf(ratio);
+    if (!flagOn || !f) return '';
+    return f === 'peak'
+      ? `<span class="price val-trap">獲利高峰：近 ${yrs} 年平均的 ${fmt(ratio, 1)} 倍</span>`
+      : `<span class="price val-trap">獲利崩落：只有近 ${yrs} 年平均的 ${fmt(ratio, 1)} 倍</span>`;
+  };
+
+  const line = ([code, name, mk, pe, yld, pb, ind, ratio], i) => {
     const s = d.stocks[code];
     const now = nowPe.get(code);
     return `<a class="row val-row val-pe-row" href="index.html#/stock/${esc(code)}">
@@ -468,6 +491,7 @@ function peView(d) {
       <span class="figures">
         <span class="value">${fmt(pe, 1)} 倍 ${!month && s ? lvChip(s.peLv) : ''}</span>
         <span class="price">殖利率 ${yld ? `${fmt(yld, 2)}%` : '—'}・股淨比 ${pb ? fmt(pb, 2) : '—'}</span>
+        ${flagText(ratio)}
         ${month ? `<span class="price val-muted">現在 ${now ? `${fmt(now, 1)} 倍` : '虧損或已下市'}</span>` : ''}
         ${pe > peMax ? `<span class="price val-muted">超過 ${peMax} 倍：獲利接近零</span>` : ''}
       </span>
@@ -486,6 +510,10 @@ function peView(d) {
       <p class="lede">全市場有本益比的個股，照<b>近四季</b>本益比直接排，虧損的不列。
       這是絕對數字，不同產業不能直接比——金融、營建、航運的本益比本來就低；排在最前面的個位數，常是賣地、處分投資這類一次性獲利撐出來的，點進去看營收與 EPS 再說。要看一檔跟它自己的歷史比貴不貴，用「估值」分頁。
       有色塊的是題材股或金融股，顯示它今天在自己歷史區間的位階。</p>
+      <p class="note"><b>獲利高峰</b>：現在的近四季 EPS 是近 ${yrs} 年平均的 ${r.epsPeak} 倍以上；<b>獲利崩落</b>：不到 ${r.epsFall} 倍。
+      回測（2021-12 起、含息）裡，本益比低兩成但獲利在高峰的，之後一年只有三到四成贏全市場中位數，兩段都輸——
+      記憶體、航運高峰期的低本益比就是這種。崩落的反過來，以前很會賺、現在不賺，用平均獲利算看起來便宜，一樣輸。
+      本益比高的成長股也可能被標高峰，那只是說獲利成長很快，回測沒有測這一種。虧損的月份當成 0，所以平均偏高、倍數偏低。</p>
       <div class="cond"><b>時間</b><div class="pills">
         <button class="pill ${month ? '' : 'active'}" data-peyear="now">最新</button>
         ${years.map((y) => `<button class="pill ${month && month.startsWith(y) ? 'active' : ''}" data-peyear="${y}">${y}</button>`).join('')}
@@ -500,6 +528,7 @@ function peView(d) {
       <p class="val-pe-asof">${month ? `${esc(src ? src.d : month)}（月底）的排行` : `${esc(d.peAsof)}，最新`}</p>
       <div class="cond"><b>排序</b>${pills('pesort', PE_SORTS, state.peSort)}</div>
       <div class="cond"><b>市場</b>${pills('pemk', PE_MARKETS, state.peMk)}</div>
+      ${flagOn ? `<div class="cond"><b>警示</b>${pills('peflag', PE_FLAGS, state.peFlag)}</div>` : ''}
       <div class="cond"><b>產業</b><select id="pe-ind"><option value="">全部產業</option>${inds
     .map((x) => `<option value="${esc(x)}" ${x === state.peInd ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></div>
       ${month ? `<p class="note">過去月份是那個月最後一個交易日的本益比；名稱與產業用今天的，已下市的只顯示代號、選產業時不會出現。
@@ -890,6 +919,10 @@ function bind() {
     } else if (ds.pemonth) {
       state.peMonth = ds.pemonth;
       state.peN = PE_PAGE;
+    } else if (ds.peflag) {
+      state.peFlag = ds.peflag;
+      state.peN = PE_PAGE;
+      save(KEYS.peFlag, state.peFlag);
     } else if (ds.pemore) {
       state.peN += PE_PAGE;
     } else if (ds.sort) {
@@ -958,6 +991,7 @@ function restore() {
     state.h = pick(KEYS.h, HORIZONS) || state.h;
     state.peSort = pick(KEYS.peSort, PE_SORTS) || state.peSort;
     state.peMk = pick(KEYS.peMk, PE_MARKETS) || state.peMk;
+    state.peFlag = pick(KEYS.peFlag, PE_FLAGS) || state.peFlag;
   } catch (err) {
     /* 讀不到就用預設 */
   }
