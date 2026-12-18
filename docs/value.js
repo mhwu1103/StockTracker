@@ -10,6 +10,7 @@
  *   大盤   高檔不追、下跌分批撿、台積電下跌是訊號、盤整別碰正 2
  *   題材   子族群的月營收（量）與報價（價），量價齊揚的排前面
  *   估值   每一檔的本益比落在它自己近五年區間的哪一格
+ *   本益比 全市場照近四季本益比直接排（低到高／高到低），可篩上市上櫃與產業
  *   存股   金融股的殖利率、5% 殖利率價、股淨比位階
  *   價差   KD 20／80，只給 ETF 與金融股
  *   回測   過去每個月底照同一套規則判的位階，之後 3／6／12 個月真的比較會漲嗎
@@ -29,6 +30,7 @@ const VIEWS = [
   { value: 'market', label: '大盤' },
   { value: 'theme', label: '題材' },
   { value: 'stock', label: '估值' },
+  { value: 'pe', label: '本益比' },
   { value: 'income', label: '存股' },
   { value: 'kd', label: '價差' },
   { value: 'backtest', label: '回測' },
@@ -55,6 +57,19 @@ const STOCK_SORTS = [
   { value: 'yoy', label: '營收年增' },
 ];
 
+const PE_SORTS = [
+  { value: 'asc', label: '低到高' },
+  { value: 'desc', label: '高到低' },
+];
+
+const PE_MARKETS = [
+  { value: 'all', label: '全部' },
+  { value: 't', label: '上市' },
+  { value: 'o', label: '上櫃' },
+];
+
+const PE_PAGE = 100;          // 一次畫幾列；全市場一千多列一次畫完，手機會卡
+
 const TAG = {
   vol: '量增',
   accel: '加速',
@@ -77,6 +92,10 @@ const state = {
   openT: new Set(),
   q: '',
   h: '12',
+  peSort: 'asc',
+  peMk: 'all',
+  peInd: '',
+  peN: PE_PAGE,
   bt: undefined,       // 回測資料：undefined 還沒載、null 載不到
 };
 
@@ -153,6 +172,8 @@ const KEYS = {
   lv: 'stocktracker.valuelv',
   sort: 'stocktracker.valuesort',
   h: 'stocktracker.valueh',
+  peSort: 'stocktracker.valuepesort',
+  peMk: 'stocktracker.valuepemk',
 };
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -356,6 +377,55 @@ function stockView(d) {
     </section>
     <section class="card">
       ${rows.length ? rows.map(([c, s]) => valuationRow(c, s)).join('') : '<p class="hint">這一格今天沒有標的。</p>'}
+    </section>`;
+}
+
+// --------------------------------------------------------------------------
+// 3b. 本益比排行：全市場（不只題材股與金融股），單純照近四季本益比排
+// --------------------------------------------------------------------------
+
+function peRows(d) {
+  return (d.peAll || []).filter(([, , mk, , , , ind]) =>
+    (state.peMk === 'all' || mk === state.peMk) && (!state.peInd || ind === state.peInd));
+}
+
+function peView(d) {
+  const all = d.peAll || [];
+  if (!all.length) return '<section class="card"><p class="hint">還沒有全市場本益比資料，要等 build_value.py 重跑一次。</p></section>';
+  const inds = [...new Set(all.map((r) => r[6]).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'zh-Hant'));
+  const rows = peRows(d);
+  rows.sort((a, b) => (state.peSort === 'desc' ? b[3] - a[3] : a[3] - b[3]) || a[0].localeCompare(b[0]));
+  const shown = rows.slice(0, state.peN);
+  const peMax = d.rules.peMax;
+
+  const line = ([code, name, mk, pe, yld, pb, ind], i) => {
+    const s = d.stocks[code];
+    return `<a class="row val-row val-pe-row" href="index.html#/stock/${esc(code)}">
+      <span class="rank"><span class="no sm">${i + 1}</span></span>
+      <span class="ident">
+        <span class="name">${esc(name || code)}</span>
+        <span class="code">${esc(code)} · ${mk === 't' ? '上市' : '上櫃'}${ind ? ` · ${esc(ind)}` : ''}</span>
+      </span>
+      <span class="figures">
+        <span class="value">${fmt(pe, 1)} 倍 ${s ? lvChip(s.peLv) : ''}</span>
+        <span class="price">殖利率 ${yld ? `${fmt(yld, 2)}%` : '—'}・股淨比 ${pb ? fmt(pb, 2) : '—'}</span>
+        ${pe > peMax ? `<span class="price val-muted">超過 ${peMax} 倍：獲利接近零</span>` : ''}
+      </span>
+    </a>`;
+  };
+
+  return `<section class="card">
+      <p class="lede">全市場有本益比的 ${all.length} 檔，照<b>近四季</b>本益比（${esc(d.peAsof)}）直接排，虧損的不列。
+      這是絕對數字，不同產業不能直接比——金融、營建、航運的本益比本來就低；排在最前面的個位數，常是賣地、處分投資這類一次性獲利撐出來的，點進去看營收與 EPS 再說。要看一檔跟它自己的歷史比貴不貴，用「估值」分頁。
+      有色塊的是題材股或金融股，顯示它在自己歷史區間的位階。</p>
+      <div class="cond"><b>排序</b>${pills('pesort', PE_SORTS, state.peSort)}</div>
+      <div class="cond"><b>市場</b>${pills('pemk', PE_MARKETS, state.peMk)}</div>
+      <div class="cond"><b>產業</b><select id="pe-ind"><option value="">全部產業</option>${inds
+    .map((x) => `<option value="${esc(x)}" ${x === state.peInd ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></div>
+    </section>
+    <section class="card">
+      ${shown.length ? shown.map(line).join('') : '<p class="hint">這個條件下沒有標的。</p>'}
+      ${rows.length > shown.length ? `<button class="pill val-more" data-pemore="1">再顯示 ${Math.min(PE_PAGE, rows.length - shown.length)} 檔（共 ${rows.length} 檔）</button>` : ''}
     </section>`;
 }
 
@@ -699,7 +769,7 @@ function render() {
     $('#view').innerHTML = searchView(d);
     return;
   }
-  const view = { market: marketView, theme: themeView, stock: stockView, income: incomeView, kd: kdView, backtest: backtestView, rules: rulesView }[state.view] || marketView;
+  const view = { market: marketView, theme: themeView, stock: stockView, pe: peView, income: incomeView, kd: kdView, backtest: backtestView, rules: rulesView }[state.view] || marketView;
   $('#view').innerHTML = `
     <section class="card"><div class="controls val-views">${pills('view', VIEWS, state.view)}</div></section>
     ${view(d)}`;
@@ -719,6 +789,16 @@ function bind() {
     } else if (ds.h) {
       state.h = ds.h;
       save(KEYS.h, state.h);
+    } else if (ds.pesort) {
+      state.peSort = ds.pesort;
+      state.peN = PE_PAGE;
+      save(KEYS.peSort, state.peSort);
+    } else if (ds.pemk) {
+      state.peMk = ds.pemk;
+      state.peN = PE_PAGE;
+      save(KEYS.peMk, state.peMk);
+    } else if (ds.pemore) {
+      state.peN += PE_PAGE;
     } else if (ds.sort) {
       state.sort = ds.sort;
       save(KEYS.sort, state.sort);
@@ -735,6 +815,12 @@ function bind() {
     } else {
       return;
     }
+    render();
+  });
+  $('#view').addEventListener('change', (ev) => {
+    if (ev.target.id !== 'pe-ind') return;
+    state.peInd = ev.target.value;
+    state.peN = PE_PAGE;
     render();
   });
 }
@@ -774,6 +860,8 @@ function restore() {
     state.lv = pick(KEYS.lv, LEVEL_FILTERS) || state.lv;
     state.sort = pick(KEYS.sort, STOCK_SORTS) || state.sort;
     state.h = pick(KEYS.h, HORIZONS) || state.h;
+    state.peSort = pick(KEYS.peSort, PE_SORTS) || state.peSort;
+    state.peMk = pick(KEYS.peMk, PE_MARKETS) || state.peMk;
   } catch (err) {
     /* 讀不到就用預設 */
   }

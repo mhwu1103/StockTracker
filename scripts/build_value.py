@@ -517,6 +517,17 @@ def main() -> int:
 
     rivers = write_river(pe_hist, stocks)
 
+    # ---- 全市場本益比排行：只放最新一天的表，前端排序、篩市場與產業 ----
+    # [代號, 名稱, 市場 t/o, 本益比, 殖利率, 股淨比, 產業]；虧損（沒有本益比）的不放
+    pe_all = []
+    for market, rows in pe_hist.items():
+        if not rows:
+            continue
+        for code, (pe, yld, pb, *_) in sorted(rows[-1][2].items()):
+            if pe and pe > 0:
+                pe_all.append([code, names.get(code), "t" if market == "twse" else "o",
+                               pe, yld or None, pb or None, industry.get(code)])
+
     mv = market_view(taiex, bars, dates)
     twse.write_json(OUT_PATH, {
         "updated": datetime.now(twse.TAIPEI).isoformat(timespec="seconds"),
@@ -529,6 +540,7 @@ def main() -> int:
         "stocks": stocks,
         "etfs": etfs,
         "kd": kd_rows,
+        "peAll": pe_all,
         "rules": {
             "volUp": VOL_UP, "volAccel": VOL_ACCEL, "highShare": HIGH_SHARE, "priceUp": PRICE_UP,
             "bandYears": BAND_YEARS, "minYears": MIN_YEARS, "growthMin": GROWTH_MIN,
@@ -547,7 +559,7 @@ def main() -> int:
           f"動用 {mv['tranches']['used']}/{TRANCHES} 份；台積電訊號 {mv['tsmcSignal']}；盤整 {mv['box']}")
     print(f"  個股 {len(stocks)} 檔：" + "、".join(f"{k} {v}" for k, v in lv.items()))
     print(f"  量價齊揚的子族群：" + "、".join(r["s"] for r in theme_rows if {"vol", "price"} <= set(r["tags"])))
-    print(f"  KD 訊號 {len(kd_rows)} 檔；本益比河流圖 {rivers} 檔")
+    print(f"  KD 訊號 {len(kd_rows)} 檔；本益比河流圖 {rivers} 檔；全市場本益比 {len(pe_all)} 檔")
     return 0
 
 

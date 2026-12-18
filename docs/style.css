@@ -3128,3 +3128,7 @@ button.ustag {
 .wgrid__spark polyline.down { stroke: var(--down); }
 .wgrid__base { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 3 3; vector-effect: non-scaling-stroke; opacity: .6; }
 .wgrid__foot { display: flex; justify-content: space-between; font-variant-numeric: tabular-nums; font-size: 13px; }
+
+/* 價值頁「本益比」分頁：全市場排行，左欄是名次而不是區間條 */
+.val-pe-row { grid-template-columns: 2.6rem 1fr auto; }
+.val-more { display: block; width: 100%; margin-top: 10px; }
