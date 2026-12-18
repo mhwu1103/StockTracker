@@ -3132,3 +3132,6 @@ button.ustag {
 /* 價值頁「本益比」分頁：全市場排行，左欄是名次而不是區間條 */
 .val-pe-row { grid-template-columns: 2.6rem 1fr auto; }
 .val-more { display: block; width: 100%; margin-top: 10px; }
+.val-pe-time input[type="range"] { flex: 1 1 auto; min-width: 0; accent-color: var(--accent, currentColor); }
+.val-pe-time .pill { flex: 0 0 auto; }
+.val-pe-month { flex: 0 0 auto; font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }

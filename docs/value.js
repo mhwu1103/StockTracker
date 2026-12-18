@@ -96,6 +96,7 @@ const state = {
   peMk: 'all',
   peInd: '',
   peN: PE_PAGE,
+  peMonth: null,       // null = 最新
   bt: undefined,       // 回測資料：undefined 還沒載、null 載不到
 };
 
@@ -384,22 +385,80 @@ function stockView(d) {
 // 3b. 本益比排行：全市場（不只題材股與金融股），單純照近四季本益比排
 // --------------------------------------------------------------------------
 
-function peRows(d) {
-  return (d.peAll || []).filter(([, , mk, , , , ind]) =>
-    (state.peMk === 'all' || mk === state.peMk) && (!state.peInd || ind === state.peInd));
+/*
+ * 時間軸：value/pe/{twse,tpex}/YYYY-MM.json 是每個月最後一個交易日的全市場本益比
+ * （fetch_value.py 寫的，本來就在網站上），選到過去的月份時才去抓，抓過的留著。
+ * 最新那個月直接用 value.json 的 peAll，不另外抓。
+ */
+const peHist = {};            // 月份 -> {d: 日期, rows} | null（載不到） | 'loading'
+
+function peMonths(d) {
+  const out = [];
+  const last = (d.peAsof || '').slice(0, 7);
+  let [y, m] = (d.peSince || last).split('-').map(Number);
+  for (let k = 0; k < 400; k += 1) {
+    const ym = `${y}-${String(m).padStart(2, '0')}`;
+    out.push(ym);
+    if (ym >= last) break;
+    [y, m] = m === 12 ? [y + 1, 1] : [y, m + 1];
+  }
+  return out;
+}
+
+async function loadPeMonth(d, month) {
+  if (peHist[month] !== undefined) return;
+  peHist[month] = 'loading';
+  const meta = new Map((d.peAll || []).map((r) => [r[0], [r[1], r[6]]]));
+  for (const [c, s] of Object.entries(d.stocks)) if (!meta.has(c)) meta.set(c, [s.n, s.ind]);
+  try {
+    const got = await Promise.all(['twse', 'tpex'].map(async (mk) => {
+      const res = await fetch(`${DATA}/value/pe/${mk}/${month}.json`);
+      if (!res.ok) throw new Error(`${mk} ${month} ${res.status}`);
+      return [mk, await res.json()];
+    }));
+    const rows = [];
+    let day = null;
+    for (const [mk, body] of got) {
+      day = day && day > body.d ? day : body.d;
+      for (const [code, [pe, yld, pb]] of Object.entries(body.c || {})) {
+        if (!(pe > 0)) continue;
+        const [name, ind] = meta.get(code) || [null, null];
+        rows.push([code, name, mk === 'twse' ? 't' : 'o', pe, yld || null, pb || null, ind]);
+      }
+    }
+    peHist[month] = { d: day, rows };
+  } catch (err) {
+    console.error(err);
+    peHist[month] = null;
+  }
+  if (state.view === 'pe' && state.peMonth === month) render();
 }
 
 function peView(d) {
   const all = d.peAll || [];
   if (!all.length) return '<section class="card"><p class="hint">還沒有全市場本益比資料，要等 build_value.py 重跑一次。</p></section>';
+  const months = peMonths(d);
+  const latest = months[months.length - 1];
+  const month = state.peMonth && months.includes(state.peMonth) && state.peMonth !== latest ? state.peMonth : null;
+  const idx = month ? months.indexOf(month) : months.length - 1;
+
+  let src = { d: d.peAsof, rows: all };
+  if (month) {
+    const h = peHist[month];
+    if (h === undefined) loadPeMonth(d, month);
+    src = h && h !== 'loading' ? h : null;
+  }
+  const nowPe = new Map(all.map((r) => [r[0], r[3]]));
   const inds = [...new Set(all.map((r) => r[6]).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'zh-Hant'));
-  const rows = peRows(d);
+  const rows = src ? src.rows.filter(([, , mk, , , , ind]) =>
+    (state.peMk === 'all' || mk === state.peMk) && (!state.peInd || ind === state.peInd)) : [];
   rows.sort((a, b) => (state.peSort === 'desc' ? b[3] - a[3] : a[3] - b[3]) || a[0].localeCompare(b[0]));
   const shown = rows.slice(0, state.peN);
   const peMax = d.rules.peMax;
 
   const line = ([code, name, mk, pe, yld, pb, ind], i) => {
     const s = d.stocks[code];
+    const now = nowPe.get(code);
     return `<a class="row val-row val-pe-row" href="index.html#/stock/${esc(code)}">
       <span class="rank"><span class="no sm">${i + 1}</span></span>
       <span class="ident">
@@ -407,26 +466,40 @@ function peView(d) {
         <span class="code">${esc(code)} · ${mk === 't' ? '上市' : '上櫃'}${ind ? ` · ${esc(ind)}` : ''}</span>
       </span>
       <span class="figures">
-        <span class="value">${fmt(pe, 1)} 倍 ${s ? lvChip(s.peLv) : ''}</span>
+        <span class="value">${fmt(pe, 1)} 倍 ${!month && s ? lvChip(s.peLv) : ''}</span>
         <span class="price">殖利率 ${yld ? `${fmt(yld, 2)}%` : '—'}・股淨比 ${pb ? fmt(pb, 2) : '—'}</span>
+        ${month ? `<span class="price val-muted">現在 ${now ? `${fmt(now, 1)} 倍` : '虧損或已下市'}</span>` : ''}
         ${pe > peMax ? `<span class="price val-muted">超過 ${peMax} 倍：獲利接近零</span>` : ''}
       </span>
     </a>`;
   };
 
+  let body;
+  if (!src) {
+    body = peHist[month] === null ? `<p class="hint">${esc(month)} 的資料載不到。</p>` : '<p class="hint">載入中…</p>';
+  } else {
+    body = `${shown.length ? shown.map(line).join('') : '<p class="hint">這個條件下沒有標的。</p>'}
+      ${rows.length > shown.length ? `<button class="pill val-more" data-pemore="1">再顯示 ${Math.min(PE_PAGE, rows.length - shown.length)} 檔（共 ${rows.length} 檔）</button>` : ''}`;
+  }
+
   return `<section class="card">
-      <p class="lede">全市場有本益比的 ${all.length} 檔，照<b>近四季</b>本益比（${esc(d.peAsof)}）直接排，虧損的不列。
+      <p class="lede">全市場有本益比的個股，照<b>近四季</b>本益比直接排，虧損的不列。
       這是絕對數字，不同產業不能直接比——金融、營建、航運的本益比本來就低；排在最前面的個位數，常是賣地、處分投資這類一次性獲利撐出來的，點進去看營收與 EPS 再說。要看一檔跟它自己的歷史比貴不貴，用「估值」分頁。
-      有色塊的是題材股或金融股，顯示它在自己歷史區間的位階。</p>
+      有色塊的是題材股或金融股，顯示它今天在自己歷史區間的位階。</p>
+      <div class="cond val-pe-time"><b>時間</b>
+        <button class="pill" data-pestep="-1" ${idx === 0 ? 'disabled' : ''} aria-label="上個月">◀</button>
+        <input type="range" id="pe-month" min="0" max="${months.length - 1}" value="${idx}" aria-label="月份">
+        <button class="pill" data-pestep="1" ${idx === months.length - 1 ? 'disabled' : ''} aria-label="下個月">▶</button>
+        <span class="val-pe-month" id="pe-month-label">${esc(month ? (src ? src.d : month) : d.peAsof)}${month ? '' : '（最新）'}</span>
+      </div>
       <div class="cond"><b>排序</b>${pills('pesort', PE_SORTS, state.peSort)}</div>
       <div class="cond"><b>市場</b>${pills('pemk', PE_MARKETS, state.peMk)}</div>
       <div class="cond"><b>產業</b><select id="pe-ind"><option value="">全部產業</option>${inds
     .map((x) => `<option value="${esc(x)}" ${x === state.peInd ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></div>
+      ${month ? `<p class="note">過去月份是那個月最後一個交易日的本益比；名稱與產業用今天的，已下市的只顯示代號、選產業時不會出現。
+        「現在」是 ${esc(d.peAsof)} 的本益比。</p>` : ''}
     </section>
-    <section class="card">
-      ${shown.length ? shown.map(line).join('') : '<p class="hint">這個條件下沒有標的。</p>'}
-      ${rows.length > shown.length ? `<button class="pill val-more" data-pemore="1">再顯示 ${Math.min(PE_PAGE, rows.length - shown.length)} 檔（共 ${rows.length} 檔）</button>` : ''}
-    </section>`;
+    <section class="card">${body}</section>`;
 }
 
 // --------------------------------------------------------------------------
@@ -797,6 +870,12 @@ function bind() {
       state.peMk = ds.pemk;
       state.peN = PE_PAGE;
       save(KEYS.peMk, state.peMk);
+    } else if (ds.pestep) {
+      const months = peMonths(state.data);
+      const cur = state.peMonth && months.includes(state.peMonth) ? months.indexOf(state.peMonth) : months.length - 1;
+      const next = Math.max(0, Math.min(months.length - 1, cur + Number(ds.pestep)));
+      state.peMonth = next === months.length - 1 ? null : months[next];
+      state.peN = PE_PAGE;
     } else if (ds.pemore) {
       state.peN += PE_PAGE;
     } else if (ds.sort) {
@@ -818,10 +897,24 @@ function bind() {
     render();
   });
   $('#view').addEventListener('change', (ev) => {
-    if (ev.target.id !== 'pe-ind') return;
-    state.peInd = ev.target.value;
+    if (ev.target.id === 'pe-ind') {
+      state.peInd = ev.target.value;
+    } else if (ev.target.id === 'pe-month') {
+      const months = peMonths(state.data);
+      const i = Number(ev.target.value);
+      state.peMonth = i >= months.length - 1 ? null : months[i];
+    } else {
+      return;
+    }
     state.peN = PE_PAGE;
     render();
+  });
+  // 拖曳時只改旁邊的月份字，放開（change）才重畫——重畫會把拉桿換掉，拖到一半就斷了
+  $('#view').addEventListener('input', (ev) => {
+    if (ev.target.id !== 'pe-month') return;
+    const months = peMonths(state.data);
+    const i = Number(ev.target.value);
+    $('#pe-month-label').textContent = i >= months.length - 1 ? `${state.data.peAsof}（最新）` : months[i];
   });
 }
 
