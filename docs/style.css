@@ -1220,6 +1220,20 @@ select, input, button {
 /* K 線要看得出實體與影線的差別，220px 太擠 */
 .chart-box.tall { height: 300px; }
 
+/* K 線（Lightweight Charts）：圖自己量容器大小，padding 會讓它撐出去，所以歸零；
+   左上角的說明列疊在圖上，不攔滑鼠，十字線才拉得到底下 */
+.chart-box.kline { padding: 0; position: relative; }
+.kline-legend {
+  position: absolute; top: 6px; left: 8px; z-index: 3; pointer-events: none;
+  font-size: 11px; line-height: 1.5; color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.kline-legend b { color: var(--text); font-weight: 600; }
+.kline-legend b.up, .kline-legend em.up { color: var(--up); }
+.kline-legend b.down, .kline-legend em.down { color: var(--down); }
+.kline-legend em { font-style: normal; margin-left: 4px; }
+.kline-legend__ma span { margin-right: 8px; }
+
 /* ---------- 美股頁的散點圖 ----------
    兩軸同一個尺度，對角線才是 45 度、落差才讀得出來，所以圖是方的。
    桌面上限寬置中（再寬只是把點拉散），手機吃滿。 */

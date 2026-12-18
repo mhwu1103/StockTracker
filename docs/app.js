@@ -4,6 +4,8 @@ const DATA = 'data';
 const TOP = 200;                       // 排行榜與進出榜的門檻
 const KEPT = 300;                      // daily/*.json 每天留幾名（twse.py 的 TOP_N）
 const CHART_CDN = 'https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js';
+// K 線另外用 TradingView 的 Lightweight Charts（見 drawCandles）。版號釘死，升級要重看 API
+const KLINE_CDN = 'https://cdn.jsdelivr.net/npm/lightweight-charts@5.4.0/dist/lightweight-charts.standalone.production.js';
 
 // 圖表線色。Chart.js 吃不到 CSS 變數，只能寫死；深淺色模式都看得清楚的中間色調。
 const LINE = { rank: '#2f6fed', market: '#2f6fed', top200: '#7b61ff', top10: '#d92d20' };
@@ -2585,38 +2587,14 @@ function structPivots(candles, k) {
  * 樞紐要用完整序列（含暖身段）才算得準，算完再切回看得到的那一段。
  */
 function structExtras(series, offset, k, s) {
-  const highs = series.map(() => null);
-  const lows = series.map(() => null);
-  structPivots(series, k).forEach((p) => {
-    (p.type === 'h' ? highs : lows)[p.i] = p.price;
-  });
-  const mark = (label, data, color, rotation) => ({
-    type: 'line',
-    label,
-    data: data.slice(offset),
-    borderColor: color,
-    backgroundColor: color,
-    showLine: false,
-    pointRadius: 3,
-    pointStyle: 'triangle',
-    rotation,
-    order: 0,
-  });
-  const out = [
-    mark(`前期高點 k=${k}`, highs, CANDLE.up, 0),
-    mark(`前期低點 k=${k}`, lows, CANDLE.down, 180),
-  ];
+  const out = [{
+    kind: 'marks',
+    items: structPivots(series, k)
+      .filter((p) => p.i >= offset)
+      .map((p) => ({ date: series[p.i].date, high: p.type === 'h' })),
+  }];
   if (s && s.dir !== 0 && s.ref !== null && s.ref !== undefined) {
-    out.push({
-      type: 'line',
-      label: s.dir > 0 ? '被突破的前期高點' : '被跌破的前期低點',
-      data: series.slice(offset).map(() => s.ref),
-      borderColor: '#f79009',
-      borderWidth: 1.4,
-      borderDash: [5, 4],
-      pointRadius: 0,
-      order: 0,
-    });
+    out.push({ kind: 'level', price: s.ref, label: s.dir > 0 ? '被突破的前高' : '被跌破的前低', color: '#f79009' });
   }
   return out;
 }
@@ -2830,7 +2808,7 @@ async function renderStructureStock(view, code, index, codes) {
     <section class="card">
       <h2>日 K 線與結構 <small>近 ${drawn} 個交易日</small></h2>
       ${drawn
-    ? `<div class="chart-box tall"><canvas id="c-struct"></canvas></div>
+    ? `<div class="chart-box tall kline" id="c-struct"></div>
        <p class="note">▲ 是樞紐高點、▼ 是樞紐低點，兩者都要等 ${k} 個交易日後才確認得了，
          所以最右邊那 ${k} 根一定還沒有標記。橘色虛線是目前這次${s && s.dir < 0 ? '破位' : '突破'}
          被${s && s.dir < 0 ? '跌破' : '踩過去'}的那個價位。
@@ -2841,8 +2819,8 @@ async function renderStructureStock(view, code, index, codes) {
 
   if (!drawn) return;
   try {
-    const Chart = await loadChartJs();
-    drawCandles(Chart, $('#c-struct'), series, from, structExtras(series, from, k, s));
+    const LWC = await loadKlineLib();
+    drawCandles(LWC, $('#c-struct'), series, from, structExtras(series, from, k, s));
   } catch (err) {
     document.querySelectorAll('.chart-box').forEach((box) => {
       box.innerHTML = `<p class="hint">${esc(err.message)}</p>`;
@@ -3010,113 +2988,136 @@ function fillCandles(rows) {
 }
 
 /**
- * 日 K 線。Chart.js 沒有 K 線圖型，用兩組「浮動長條」疊出來：
- * 細的畫 [最低, 最高] 是影線，粗的畫 [開盤, 收盤] 是實體，
- * 兩組共用同一個 x 分類，寬度差就是影線與實體的差別。
+ * 日 K 線用 TradingView 的 Lightweight Charts（Apache 2.0）畫：真的 K 線、可以拖曳與滾輪縮放、
+ * 十字線。其他圖表還是 Chart.js，所以兩套各自按需載入。
  *
- * 十字線（開盤等於收盤）的實體高度是 0，長條會整根不見，
- * 所以補一個隨價格區間縮放的最小厚度，讓它至少還是一條看得見的橫線。
+ * 授權要求標示 TradingView：圖角落的 logo（attributionLogo）預設開著，別關掉。
  */
-/**
- * 一條水平線的 dataset：用「每一格都同值」畫，不必為了一條線多載一個外掛。
- * 法人均價（買均／賣均）與結構頁的前期高低點都是這個形狀。
- */
-function levelLine(value, label, color) {
-  return {
-    type: 'line',
-    label,
-    data: null,          // drawCandles 知道有幾格，填在那裡
-    borderColor: color,
-    borderWidth: 1.2,
-    borderDash: [5, 4],
-    pointRadius: 0,
-    order: 1,
-    _level: value,
-  };
+function loadKlineLib() {
+  if (!loadKlineLib.promise) {
+    loadKlineLib.promise = new Promise((resolve, reject) => {
+      const tag = document.createElement('script');
+      tag.src = KLINE_CDN;
+      tag.onload = () => resolve(window.LightweightCharts);
+      tag.onerror = () => {
+        loadKlineLib.promise = null;      // 下次換頁還能再試
+        reject(new Error('K 線元件載入失敗（離線時無法繪圖）'));
+      };
+      document.head.appendChild(tag);
+    });
+  }
+  return loadKlineLib.promise;
+}
+
+/** 套件回傳的時間可能是 '2026-10-22'、{ year, month, day } 或 UNIX 秒，一律轉回 '2026-10-22' */
+function klineDate(t) {
+  if (typeof t === 'string') return t;
+  if (typeof t === 'number') return new Date(t * 1000).toISOString().slice(0, 10);
+  return `${t.year}-${String(t.month).padStart(2, '0')}-${String(t.day).padStart(2, '0')}`;
+}
+
+/** K 線跟著深淺色走的那幾個顏色，直接讀 style.css 的變數 */
+function klineTheme() {
+  const css = getComputedStyle(document.documentElement);
+  const v = (name, fallback) => css.getPropertyValue(name).trim() || fallback;
+  return { text: v('--muted', '#6b7480'), line: v('--line', '#e3e6ea'),
+    up: v('--up', CANDLE.up), down: v('--down', CANDLE.down) };
 }
 
 /**
- * K 線。`extras` 是要疊在圖上的額外 dataset（法人均價那條水平線、
- * 結構頁的樞紐標記與被突破的前期高點），資料長度必須已經是切掉 offset 之後的那一段；
- * levelLine() 產的那種例外——它的值由這裡照格數填。
+ * 日 K 線。`box` 是放圖的 div；`extras` 是疊在圖上的東西：
+ *   { kind: 'level', price, label, color }   一條水平虛線（法人均價、被突破的前高）
+ *   { kind: 'marks', items: [{ date, high }] }  結構頁的樞紐高／低點
+ * 均線用完整序列（含 offset 之前那段暖身）算，畫的時候切掉暖身段。
  */
-function drawCandles(Chart, canvas, series, offset = 0, extras = []) {
-  // 均線要用完整序列（含 offset 之前那段暖身）才算得準，算完再切掉暖身段
+function drawCandles(LWC, box, series, offset = 0, extras = []) {
   const warmed = series.map((r) => r.c);
   const mas = KLINE_MAS.map((ma) => movingAverage(warmed, ma.win).slice(offset));
   const candles = series.slice(offset);
-  const labels = candles.map((r) => r.date);
-  const highest = Math.max(...candles.map((r) => r.h));
-  const lowest = Math.min(...candles.map((r) => r.l));
-  const doji = Math.max((highest - lowest) / 400, 0.001);   // 十字線的最小實體厚度
-  const colors = candles.map((r) => (r.c >= r.o ? CANDLE.up : CANDLE.down));
+  const theme = klineTheme();
 
-  const bar = (data, width, order) => ({
-    type: 'bar',
-    data,
-    backgroundColor: colors,
-    borderWidth: 0,
-    barPercentage: width,
-    categoryPercentage: 1,
-    order,
+  const chart = LWC.createChart(box, {
+    autoSize: true,
+    layout: { background: { type: LWC.ColorType.Solid, color: 'transparent' },
+      textColor: theme.text, fontSize: 11, attributionLogo: true },
+    grid: { vertLines: { visible: false }, horzLines: { color: theme.line } },
+    // 上緣留給左上角的說明列；手機上那兩行比較佔高度
+    rightPriceScale: { borderVisible: false,
+      scaleMargins: { top: box.clientWidth < 520 ? 0.24 : 0.16, bottom: 0.06 } },
+    timeScale: { borderVisible: false, rightOffset: 3, minBarSpacing: 2 },
+    crosshair: { mode: LWC.CrosshairMode.Normal },
+    // 手機上直的滑動要留給整頁捲動，不然手指一碰到圖就卡住
+    handleScroll: { vertTouchDrag: false },
+    // 十字線底下的日期：預設是「22 10月 '26」，改成跟全站一樣的 2026-10-22
+    localization: { locale: 'zh-TW', priceFormatter: (p) => num(p, 2), timeFormatter: klineDate },
   });
 
-  const chart = new Chart(canvas, {
-    data: {
-      labels,
-      datasets: [
-        bar(candles.map((r) => [r.l, r.h]), 0.16, 3),
-        bar(candles.map((r) => (Math.abs(r.c - r.o) < doji
-          ? [r.o - doji / 2, r.o + doji / 2]
-          : [r.o, r.c])), 0.68, 2),
-        ...KLINE_MAS.map((ma, i) => ({
-          type: 'line',
-          label: `${ma.win} 日`,
-          data: mas[i],
-          borderColor: ma.color,
-          borderWidth: 1.2,
-          pointRadius: 0,
-          spanGaps: false,
-          order: 1,
-        })),
-        ...extras.map((d) => (d._level === undefined
-          ? d : { ...d, data: labels.map(() => d._level) })),
-      ],
-    },
-    options: {
-      responsive: true,
-      maintainAspectRatio: false,
-      interaction: { mode: 'index', intersect: false },
-      plugins: {
-        // 前兩筆是影線與實體，圖例只留均線
-        legend: { labels: { boxWidth: 12, font: { size: 11 }, filter: (i) => i.datasetIndex >= 2 } },
-        tooltip: {
-          // 第 0 筆是影線（數字與實體重複），暖身不足還沒有值的均線也不必列
-          filter: (item) => item.datasetIndex !== 0
-            && !(item.datasetIndex >= 2 && item.parsed.y === null),
-          callbacks: {
-            label: (c) => {
-              if (c.datasetIndex >= 2) return `${c.dataset.label}：${num(c.parsed.y, 2)}`;
-              const r = candles[c.dataIndex];
-              const chg = r.o ? ((r.c - r.o) / r.o) * 100 : null;
-              return [
-                `開 ${num(r.o, 2)}　收 ${num(r.c, 2)}`,
-                r.bare ? '高低價：無資料' : `高 ${num(r.h, 2)}　低 ${num(r.l, 2)}`,
-                chg === null ? '' : `開收 ${chg > 0 ? '+' : ''}${chg.toFixed(2)}%`,
-              ].filter(Boolean);
-            },
-          },
-        },
-      },
-      scales: {
-        x: { stacked: false, ticks: { maxTicksLimit: 5, font: { size: 10 } }, grid: { display: false } },
-        // 長條圖預設從 0 起算，股價圖那樣畫等於整張圖擠成一條線
-        y: { beginAtZero: false, grace: '4%', ticks: { font: { size: 10 } },
-             grid: { color: 'rgba(128,128,128,.18)' } },
-      },
-    },
+  const candle = chart.addSeries(LWC.CandlestickSeries, {
+    upColor: theme.up, downColor: theme.down, borderVisible: false,
+    wickUpColor: theme.up, wickDownColor: theme.down,
+    priceLineVisible: false,
   });
-  state.charts.push(chart);
+  candle.setData(candles.map((r) => ({ time: r.date, open: r.o, high: r.h, low: r.l, close: r.c })));
+
+  const lines = KLINE_MAS.map((ma, i) => {
+    const line = chart.addSeries(LWC.LineSeries, {
+      color: ma.color, lineWidth: 1, priceLineVisible: false, lastValueVisible: false,
+      crosshairMarkerVisible: false,
+    });
+    line.setData(candles.flatMap((r, j) => (mas[i][j] === null ? [] : [{ time: r.date, value: mas[i][j] }])));
+    return line;
+  });
+
+  extras.forEach((x) => {
+    if (x.kind === 'level') {
+      candle.createPriceLine({ price: x.price, color: x.color, lineWidth: 1,
+        lineStyle: LWC.LineStyle.Dashed, axisLabelVisible: true, title: x.label });
+    } else if (x.kind === 'marks') {
+      LWC.createSeriesMarkers(candle, x.items.map((m) => ({
+        time: m.date,
+        position: m.high ? 'aboveBar' : 'belowBar',
+        shape: m.high ? 'arrowUp' : 'arrowDown',
+        color: m.high ? theme.up : theme.down,
+        size: 0.7,
+      })));
+    }
+  });
+  chart.timeScale().fitContent();
+
+  // 左上角的說明列：平常顯示最後一天，十字線移到哪一天就換成那一天
+  const legend = document.createElement('div');
+  legend.className = 'kline-legend';
+  box.appendChild(legend);
+  const byDate = new Map(candles.map((r, j) => [r.date, j]));
+  const paintLegend = (j) => {
+    const r = candles[j];
+    if (!r) { legend.innerHTML = ''; return; }
+    const prev = j > 0 ? candles[j - 1].c : null;
+    const chg = prev ? ((r.c - prev) / prev) * 100 : null;
+    const cls = chg === null ? '' : trend(chg);
+    const mav = KLINE_MAS.map((ma, i) => (mas[i][j] === null ? ''
+      : `<span style="color:${ma.color}">MA${ma.win} ${num(mas[i][j], 2)}</span>`)).join('');
+    legend.innerHTML = `<div><b>${esc(r.date)}</b>
+        開 ${num(r.o, 2)}　${r.bare ? '' : `高 ${num(r.h, 2)}　低 ${num(r.l, 2)}　`}收 <b class="${cls}">${num(r.c, 2)}</b>
+        ${chg === null ? '' : `<em class="${cls}">${chg > 0 ? '+' : ''}${chg.toFixed(2)}%</em>`}</div>
+      <div class="kline-legend__ma">${mav}</div>`;
+  };
+  paintLegend(candles.length - 1);
+  chart.subscribeCrosshairMove((p) => {
+    const j = p && p.time ? byDate.get(klineDate(p.time)) : undefined;
+    paintLegend(j === undefined ? candles.length - 1 : j);
+  });
+
+  // 切換深淺色時跟著換色
+  const watch = new MutationObserver(() => {
+    const t = klineTheme();
+    chart.applyOptions({ layout: { textColor: t.text }, grid: { horzLines: { color: t.line } } });
+    candle.applyOptions({ upColor: t.up, downColor: t.down, wickUpColor: t.up, wickDownColor: t.down });
+  });
+  watch.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+
+  state.charts.push({ destroy() { watch.disconnect(); chart.remove(); legend.remove(); } });
+  return { chart, lines };
 }
 
 async function renderStockPicker(view) {
@@ -3531,9 +3532,10 @@ async function renderStock(view, code) {
     <section class="card">
       <h2>日 K 線 <small>${drawn ? `近 ${drawn} 個交易日` : '無資料'}</small></h2>
       ${drawn
-        ? `<div class="chart-box tall"><canvas id="c-kline"></canvas></div>
+        ? `<div class="chart-box tall kline" id="c-kline"></div>
            <p class="note">紅漲綠跌，實體是開盤到收盤、影線是當日最高最低。
            三條均線由這張圖自己的收盤價現算，湊不滿天數的那幾天就不畫。
+           可以拖曳、滾輪或兩指縮放，滑過去左上角會換成那一天的開高低收。
            價格沒有還原權值，除權息當天的跳空是真的跳空，不是資料錯。</p>
            ${avgPrice === null ? '' : `<p class="note">那條虛線是<b>${esc(avgLabel)}</b>
            ${num(avgPrice, 2)}：${avgDaysText}外資
@@ -3582,11 +3584,11 @@ async function renderStock(view, code) {
     <p class="hint"><a class="linky" href="#/holders/${code}">看這一檔的大股東持股趨勢 →</a></p>`;
 
   try {
-    const Chart = await loadChartJs();
     if (drawn) {
-      drawCandles(Chart, $('#c-kline'), series, klineFrom,
-        avgPrice === null ? [] : [levelLine(avgPrice, avgLabel, INSTI_COLORS.fo)]);
+      drawCandles(await loadKlineLib(), $('#c-kline'), series, klineFrom,
+        avgPrice === null ? [] : [{ kind: 'level', price: avgPrice, label: avgLabel, color: INSTI_COLORS.fo }]);
     }
+    const Chart = await loadChartJs();
     if (insti.length) {
       drawStack(Chart, $('#c-insti'), insti.map((r) => r.date), [
         { label: '外資', data: insti.map((r) => Number(r.fo.toFixed(2))), color: INSTI_COLORS.fo },
