@@ -52,6 +52,7 @@ const state = {
   span: 120,           // 個股走勢顯示的交易日數
   query: '',           // 排行榜搜尋字串
   industry: {},        // code -> 產業中文名（industry.json，抓不到時為空）
+  names: {},           // code -> 名稱（industry.json 的 names，全市場；沒進過榜的個股頁靠它拿名稱）
   themes: [],          // 題材族群（themes.json，抓不到時為空陣列）
   themesUpdated: '',   // themes.json 的維護日期，族群頁要標出來
   usLink: [],          // 題材族群 -> 連動美股（us_link.json，抓不到時為空陣列）
@@ -3128,7 +3129,15 @@ async function renderStockPicker(view) {
     const hits = top
       .filter((s) => !key || s.code.toLowerCase().includes(key) || s.name.toLowerCase().includes(key))
       .slice(0, 60);
-    $('#pick').innerHTML = stockList(hits.map((s) => ({ s })))
+    // 打了字才連沒進榜的一起找（industry.json 的全市場名稱），列在榜內的後面
+    const inTop = new Set(top.map((s) => s.code));
+    const rest = key ? Object.entries(state.names)
+      .filter(([c, n]) => !inTop.has(c) && (c.toLowerCase().includes(key) || String(n).toLowerCase().includes(key)))
+      .slice(0, 30) : [];
+    const restHtml = rest.length ? `<p class="note">沒在今天前 ${TOP} 名裡的：</p>
+      ${rest.map(([c, n]) => `<a class="row" href="#/stock/${esc(c)}"><span class="ident"><span class="name">${esc(n)}</span>
+        <span class="code">${esc(c)}</span></span></a>`).join('')}` : '';
+    $('#pick').innerHTML = (stockList(hits.map((s) => ({ s }))) + restHtml)
       || '<p class="hint">找不到符合的股票</p>';
   };
   paint();
@@ -3421,7 +3430,7 @@ async function renderWatchGrid(view) {
         </a>`).join('')}</div>
       <p class="note">漲跌是期間第一天收盤到 ${state.date} 收盤。單日跳空超過漲跌停的（分割、減資）接起來算，除息沒有還原。
         虛線是期間第一天的收盤。</p>
-      ${none.length ? `<p class="note">沒有 K 線資料（沒進過成交值排行）：${none.map(esc).join('、')}</p>` : ''}
+      ${none.length ? `<p class="note">沒有 K 線資料：${none.map(esc).join('、')}</p>` : ''}
     </section>`;
 }
 
@@ -3431,10 +3440,9 @@ async function renderStock(view, code) {
   const [{ name, byDate }, todayPayload, instiSeries, revRaw] = await Promise.all([
     seriesFor(code), loadDaily(state.date), loadInstiStock(code), loadRevStock(code)]);
   const revenue = revRows(revRaw);
-  if (!byDate.size) {
-    view.innerHTML = `<p class="hint">${esc(code)} 在目前的歷史資料中沒有進過前 300 名。</p>`;
-    return;
-  }
+  // 沒進過成交值前 300 名的也照畫：K 線（全市場都有）、法人、營收；只有名次與成交值那幾塊沒有
+  const ranked = byDate.size > 0;
+  const displayName = ranked ? name : (state.names[code] || code);
 
   const upTo = state.index.dates.indexOf(state.date) + 1;
   const labels = state.index.dates.slice(Math.max(0, upTo - state.span), upTo);
@@ -3447,7 +3455,7 @@ async function renderStock(view, code) {
   const latest = byDate.get(state.date);
   const todayEntry = todayPayload.stocks.find((s) => s.code === code);
   const streak = streakLabel(todayEntry);
-  const lt = lifetimeStats(byDate);
+  const lt = ranked ? lifetimeStats(byDate) : null;
   const allDays = state.index.dates.length;
 
   // K 線：多抓幾個月當均線暖身，畫的時候再切回 labels 這一段
@@ -3489,8 +3497,8 @@ async function renderStock(view, code) {
       <button class="pill ${watched ? 'active' : ''}" data-watch="${code}">${watched ? '★ 已加入自選' : '☆ 加入自選'}</button>
     </div>
     <section class="card">
-      <h2>${esc(name)} <small>${code} · 近 ${labels.length} 個交易日</small></h2>
-      <div class="stat-grid">
+      <h2>${esc(displayName)} <small>${code} · 近 ${labels.length} 個交易日</small></h2>
+      ${ranked ? `<div class="stat-grid">
         <div class="stat"><b>${latest ? latest.rank : '—'}</b><span>${state.date} 名次</span></div>
         <div class="stat"><b>${latest ? fmtOku(latest.value) : '—'}</b><span>成交值</span></div>
         <div class="stat"><b>${best ?? '—'}</b><span>區間最佳名次</span></div>
@@ -3500,9 +3508,10 @@ async function renderStock(view, code) {
       </div>
       ${todayEntry && todayEntry.since === state.index.dates[0]
         ? `<p class="note">這段連續進榜從本站最早一天（${state.index.dates[0]}）就開始了，實際天數可能更長。</p>`
-        : ''}
+        : ''}` : `<p class="note">這一檔在本站資料期間（${state.index.dates[0]} 起）沒有進過成交值前 ${TOP} 名，
+        所以沒有名次與成交值的紀錄；K 線、法人、營收照常。</p>`}
     </section>
-    <section class="card">
+    ${ranked ? `<section class="card">
       <h2>全期間紀錄 <small>${state.index.dates[0]} 起 ${allDays} 個交易日</small></h2>
       <div class="stat-grid">
         <div class="stat"><b>${lt.totalDays}</b><span>進前 ${TOP} 天數</span></div>
@@ -3518,7 +3527,7 @@ async function renderStock(view, code) {
         ${lt.truncated ? '這段一路連到本站最早一天，實際天數可能更長。' : ''}
         ${lt.lastExit ? '' : lt.spells ? '從未掉出過前 200 名。' : ''}
       </p>
-    </section>
+    </section>` : ''}
     <section class="card">
       <h2>日 K 線 <small>${drawn ? `近 ${drawn} 個交易日` : '無資料'}</small></h2>
       ${drawn
@@ -3562,14 +3571,14 @@ async function renderStock(view, code) {
         法人資料涵蓋 ${esc((state.index.instiFirst) || '較短的一段期間')}，比成交值排行短。</p>`}
     </section>
     ${revenueCard(revenue)}
-    <section class="card">
+    ${ranked ? `<section class="card">
       <h2>成交值排名走勢 <small>斷線＝當日未進前 300</small></h2>
       <div class="chart-box"><canvas id="c-rank"></canvas></div>
     </section>
     <section class="card">
       <h2>成交值走勢 <small>億元</small></h2>
       <div class="chart-box"><canvas id="c-value"></canvas></div>
-    </section>
+    </section>` : ''}
     <p class="hint"><a class="linky" href="#/holders/${code}">看這一檔的大股東持股趨勢 →</a></p>`;
 
   try {
@@ -3586,8 +3595,10 @@ async function renderStock(view, code) {
       ], ' 億');
     }
     if (revenue.length) drawRevenue(Chart, revenue);
-    drawLine(Chart, $('#c-rank'), labels, [{ data: ranks, color: LINE.rank, label: '名次' }], { reverse: true });
-    drawLine(Chart, $('#c-value'), labels, [{ data: values, color: LINE.top10, label: '成交值(億)' }]);
+    if (ranked) {
+      drawLine(Chart, $('#c-rank'), labels, [{ data: ranks, color: LINE.rank, label: '名次' }], { reverse: true });
+      drawLine(Chart, $('#c-value'), labels, [{ data: values, color: LINE.top10, label: '成交值(億)' }]);
+    }
   } catch (err) {
     document.querySelectorAll('.chart-box').forEach((box) => {
       box.innerHTML = `<p class="hint">${esc(err.message)}</p>`;
@@ -8607,8 +8618,10 @@ async function start() {
   try {
     const ind = await getJSON(`${DATA}/industry.json`);
     state.industry = ind.map || {};
+    state.names = ind.names || {};
   } catch (err) {
     state.industry = {};
+    state.names = {};
   }
   try {
     const th = await getJSON(`${DATA}/themes.json`);

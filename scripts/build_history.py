@@ -15,8 +15,8 @@
     docs/data/history/{scope}/YYYY.json     該範圍「個股 -> 每日 (名次, 成交值)」轉置表
     docs/data/kline/{market}/{code}/YYYY-MM.json
                                             個股日 K 線（開高低收），由 close/ 轉置。
-                                            涵蓋「曾進過前 300 名」與「電子類股」兩批，
-                                            後者是結構分頁要用的（見 build_structure.py）
+                                            全市場（close/ 裡有的代號都出），沒進過前 300 名的
+                                            個股頁也要畫得出 K 線
 
 用法：
     python scripts/build_history.py
@@ -29,7 +29,6 @@ import sys
 from collections import defaultdict, deque
 from datetime import datetime
 
-import structure
 import twse
 
 # 合併排行時要保留的欄位；名次、連續進榜天數與成交量新高天數都會重算，
@@ -325,8 +324,8 @@ def load_prices(date_iso: str, market: str):
 def write_klines(market: str, series: dict, codes: set) -> tuple:
     """把逐日的全市場四價轉置成「一檔一個月一個檔」的 K 線，回傳 (寫出檔數, 重寫檔數)。
 
-    只出 `codes` 裡的個股——那是曾經進過這個市場前 300 名的代號，也就是前端唯一
-    走得到個股頁的那些。全市場都出的話檔數與體積都要翻倍，而且多出來的永遠沒人讀。
+    只出 `codes` 裡的個股。以前只出「曾進過前 300 名」的（個股頁原本只走得到那些），
+    2026-12 起個股頁全市場都能開，改成全市場；多出約四百檔、二十 MB 左右。
 
     檔案格式 {"code","month","d":[日],"q":[[開,高,低,收]]}：日期只存「幾號」，
     月份已經在檔名與 month 欄位裡，不必每天再重複一次年月。
@@ -417,10 +416,9 @@ def main() -> int:
     klines = {m: defaultdict(lambda: defaultdict(list)) for m in ("twse", "tpex")}
     kline_days = {m: [] for m in ("twse", "tpex")}   # 這個市場有四價的交易日
     board_codes = {m: set() for m in ("twse", "tpex")}
-    # 電子股的 K 線也要出：結構分頁不看成交值排名，會走到沒進過榜的個股頁。
-    # 這裡先記下每個市場出現過哪些代號，寫 K 線時才知道某一檔該歸到哪一邊。
+    # K 線全市場都出（個股頁沒進過榜的也開得了）。先記下每個市場出現過哪些代號，
+    # 寫 K 線時才知道某一檔該歸到哪一邊。
     market_codes = {m: set() for m in ("twse", "tpex")}
-    wanted_codes = structure.electronic_codes()
 
     exright = load_exright()
     for day_index, date_iso in enumerate(dates):
@@ -496,12 +494,12 @@ def main() -> int:
                 print(f"  移除過期檔案 {scope}/{stale.name}")
 
     for market in ("twse", "tpex"):
-        extra = (wanted_codes & market_codes[market]) - board_codes[market]
-        written, changed = write_klines(market, klines[market], board_codes[market] | extra)
+        extra = market_codes[market] - board_codes[market]
+        written, changed = write_klines(market, klines[market], market_codes[market])
         days = kline_days[market]
         span = f"{days[0]} ~ {days[-1]}" if days else "無"
         print(f"  kline/{market}/：{len(board_codes[market])} 檔曾進榜"
-              f"＋{len(extra)} 檔沒進過榜的電子股、{written} 個月檔"
+              f"＋{len(extra)} 檔沒進過榜、{written} 個月檔"
               f"（{span}，本次重寫 {changed} 個）")
 
     # 前端要知道 K 線涵蓋到哪，才不會為了畫不出來的日子去抓一堆不存在的月檔
