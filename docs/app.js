@@ -293,8 +293,9 @@ async function loadKline(market, code, fromMonth, toMonth) {
   for (const file of files) {
     if (!file) continue;
     for (let i = 0; i < file.d.length; i += 1) {
-      const [o, h, l, c] = file.q[i];
-      rows.push({ date: `${file.month}-${String(file.d[i]).padStart(2, '0')}`, o, h, l, c });
+      // 第五格是成交量（張），2026-12 才加，舊檔沒有
+      const [o, h, l, c, v = null] = file.q[i];
+      rows.push({ date: `${file.month}-${String(file.d[i]).padStart(2, '0')}`, o, h, l, c, v });
     }
   }
   return rows.sort((a, b) => (a.date < b.date ? -1 : 1));
@@ -3063,7 +3064,7 @@ function fillCandles(rows) {
     const high = r.h ?? Math.max(open, r.c);
     const low = r.l ?? Math.min(open, r.c);
     prevClose = r.c;
-    return { date: r.date, o: open, h: high, l: low, c: r.c, bare: r.h === null || r.l === null };
+    return { date: r.date, o: open, h: high, l: low, c: r.c, v: r.v ?? null, bare: r.h === null || r.l === null };
   });
 }
 
@@ -3171,6 +3172,7 @@ function drawCandles(LWC, box, series, offset = 0, extras = []) {
   const mas = KLINE_MAS.map((ma) => movingAverage(warmed, ma.win).slice(offset));
   const candles = series.slice(offset);
   const theme = klineTheme();
+  const hasVol = candles.some((r) => r.v !== null);   // 底部要讓給成交量
 
   const chart = LWC.createChart(box, {
     autoSize: true,
@@ -3180,7 +3182,7 @@ function drawCandles(LWC, box, series, offset = 0, extras = []) {
     grid: { vertLines: { visible: false }, horzLines: { color: theme.line } },
     // 上緣留給左上角的說明列；手機上那兩行比較佔高度
     rightPriceScale: { borderVisible: false,
-      scaleMargins: { top: box.clientWidth < 520 ? 0.24 : 0.16, bottom: 0.06 } },
+      scaleMargins: { top: box.clientWidth < 520 ? 0.24 : 0.16, bottom: hasVol ? 0.24 : 0.06 } },
     timeScale: { borderVisible: false, rightOffset: 3, minBarSpacing: 2 },
     crosshair: { mode: LWC.CrosshairMode.Normal },
     // 手機上直的滑動要留給整頁捲動，不然手指一碰到圖就卡住
@@ -3197,6 +3199,19 @@ function drawCandles(LWC, box, series, offset = 0, extras = []) {
     priceLineVisible: false,
   });
   candle.setData(candles.map((r) => ({ time: r.date, open: r.o, high: r.h, low: r.l, close: r.c })));
+
+  // 成交量疊在 K 線那一格的底部（自己一把看不見的刻度，佔下面兩成），不另外開一格。
+  // 顏色跟 K 棒同一套（收≥開 紅），淡一點才不會搶走 K 線
+  let paintVol = null;
+  if (hasVol) {
+    const vol = chart.addSeries(LWC.HistogramSeries, {
+      priceScaleId: 'vol', priceLineVisible: false, lastValueVisible: false, priceFormat: { type: 'volume' },
+    });
+    vol.priceScale().applyOptions({ scaleMargins: { top: 0.8, bottom: 0 }, visible: false });
+    paintVol = (t) => vol.setData(candles.flatMap((r) => (r.v === null ? []
+      : [{ time: r.date, value: r.v, color: `${r.c >= r.o ? t.up : t.down}55` }])));
+    paintVol(theme);
+  }
 
   const lines = KLINE_MAS.map((ma, i) => {
     const line = chart.addSeries(LWC.LineSeries, {
@@ -3352,7 +3367,8 @@ function drawCandles(LWC, box, series, offset = 0, extras = []) {
     ];
     legend.innerHTML = `<div><b>${esc(r.date)}</b>
         開 ${num(r.o, 2)}　${r.bare ? '' : `高 ${num(r.h, 2)}　低 ${num(r.l, 2)}　`}收 <b class="${cls}">${num(r.c, 2)}</b>
-        ${chg === null ? '' : `<em class="${cls}">${chg > 0 ? '+' : ''}${chg.toFixed(2)}%</em>`}</div>
+        ${chg === null ? '' : `<em class="${cls}">${chg > 0 ? '+' : ''}${chg.toFixed(2)}%</em>`}
+        ${r.v === null ? '' : `<span class="kline-legend__sub">量 ${num(r.v, 0)} 張</span>`}</div>
       <div class="kline-legend__ma">${mav}</div>${insti}${indLegend(j)}
       ${events.map((t) => `<div class="kline-legend__event">${esc(t)}</div>`).join('')}`;
   };
@@ -3368,6 +3384,7 @@ function drawCandles(LWC, box, series, offset = 0, extras = []) {
     chart.applyOptions({ layout: { textColor: t.text, panes: { separatorColor: t.line } },
       grid: { horzLines: { color: t.line } } });
     candle.applyOptions({ upColor: t.up, downColor: t.down, wickUpColor: t.up, wickDownColor: t.down });
+    if (paintVol) paintVol(t);
     if (repaint) repaint(t);
   });
   watch.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
@@ -3816,6 +3833,7 @@ async function renderStock(view, code) {
            <p class="note">紅漲綠跌，實體是開盤到收盤、影線是當日最高最低。
            三條均線由這張圖自己的收盤價現算，湊不滿天數的那幾天就不畫。
            可以拖曳、滾輪或兩指縮放，滑過去左上角會換成那一天的開高低收。
+           K 線底部淡色的柱子是成交量（張）。
            K 線上的記號：<b>息</b> 除權息、<b>處</b> 處置開始（處置期間滑過去會標「處置中」）、
            <b>買／賣</b> 本站策略實際的進出場。下面那一格是三大法人買賣超合計（億，估算），
            三邊都不到 0.05 億的日子沒有柱子。

@@ -253,6 +253,9 @@ def write_closes(date_iso: str, scope: str, records: list) -> Path:
     payload = {"date": date_iso}
     for key, field in PRICE_TABLES:
         payload[key] = {r["code"]: r[field] for r in traded if r.get(field) is not None}
+    # 成交量（張，四捨五入）。2026-12 才加，給個股 K 線底下的量；比它早的檔由
+    # backfill_close.py --volume 重抓補上，還沒補到的檔沒有這張表
+    payload["v"] = {r["code"]: round(r["volume"] / 1000) for r in traded if r.get("volume") is not None}
     return write_json(close_path(date_iso, scope), payload)
 
 

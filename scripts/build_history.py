@@ -307,7 +307,7 @@ def load_exright() -> dict:
 
 
 def load_prices(date_iso: str, market: str):
-    """讀當日全市場四價，回傳 code -> [開, 高, 低, 收]；沒有這個檔就回 None。
+    """讀當日全市場四價與量，回傳 code -> [開, 高, 低, 收, 量(張)]；沒有這個檔就回 None。
 
     收盤價一定有（沒成交的個股在抓取端就被濾掉了），開高低則可能是 None——
     close/ 檔是加 K 線之前就存在的，那時候只存了收盤價一張表。
@@ -316,8 +316,8 @@ def load_prices(date_iso: str, market: str):
     if not path.exists():
         return None
     raw = json.loads(path.read_text(encoding="utf-8"))
-    opens, highs, lows = (raw.get(k) or {} for k in ("o", "h", "l"))
-    return {code: [opens.get(code), highs.get(code), lows.get(code), close]
+    opens, highs, lows, vols = (raw.get(k) or {} for k in ("o", "h", "l", "v"))
+    return {code: [opens.get(code), highs.get(code), lows.get(code), close, vols.get(code)]
             for code, close in raw["c"].items()}
 
 
@@ -327,7 +327,8 @@ def write_klines(market: str, series: dict, codes: set) -> tuple:
     只出 `codes` 裡的個股。以前只出「曾進過前 300 名」的（個股頁原本只走得到那些），
     2026-12 起個股頁全市場都能開，改成全市場；多出約四百檔、二十 MB 左右。
 
-    檔案格式 {"code","month","d":[日],"q":[[開,高,低,收]]}：日期只存「幾號」，
+    檔案格式 {"code","month","d":[日],"q":[[開,高,低,收,量]]}：日期只存「幾號」，
+    量是張，close/ 檔還沒有量的日子是 null（2026-12 才加，讀的人照位置取，第五格可有可無）。
     月份已經在檔名與 month 欄位裡，不必每天再重複一次年月。
     """
     folder = twse.KLINE_DIR / market
