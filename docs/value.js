@@ -153,40 +153,18 @@ function riverFor(code) {
  */
 function riverChart(rows, b) {
   if (!rows || rows.length < 6 || !b) return '';
-  const W = 600;
-  const H = 170;
-  const pad = 6;
-  const pts = rows.map(([m, c, pe]) => ({ m, c, lo: pe ? (c / pe) * b.lo : null, avg: pe ? (c / pe) * b.avg : null, hi: pe ? (c / pe) * b.hi : null }));
-  const all = pts.flatMap((p) => [p.c, p.lo, p.hi]).filter((v) => v !== null);
-  const lo = Math.min(...all);
-  const hi = Math.max(...all);
-  const n = pts.length;
-  const x = (k) => pad + (k / Math.max(1, n - 1)) * (W - pad * 2);
-  const y = (v) => pad + (1 - (v - lo) / (hi - lo || 1)) * (H - pad * 2);
-  // 有缺值的線拆成好幾段，不把虧損的月份連過去
-  const lines = (key) => {
-    const segs = [];
-    let cur = [];
-    pts.forEach((p, k) => {
-      if (p[key] === null) { if (cur.length) segs.push(cur); cur = []; return; }
-      cur.push(`${x(k).toFixed(1)},${y(p[key]).toFixed(1)}`);
-    });
-    if (cur.length) segs.push(cur);
-    return segs.map((sg) => `<polyline class="val-river__${key}" points="${sg.join(' ')}"/>`).join('');
-  };
-  const ticks = pts.map((p, k) => (p.m.endsWith('-01') ? `<span style="left:${(x(k) / W) * 100}%">${p.m.slice(0, 4)}</span>` : '')).join('');
-  const hits = pts.map((p, k) => `<rect x="${(x(k) - (W / n) / 2).toFixed(1)}" y="0" width="${(W / n).toFixed(1)}" height="${H}">
-    <title>${p.m}　收盤 ${fmt(p.c)}${p.hi === null ? '　虧損，沒有本益比' : `
-偏貴 ${fmt(p.hi, 1)}　平均 ${fmt(p.avg, 1)}　便宜 ${fmt(p.lo, 1)}`}</title></rect>`).join('');
-  return `<figure class="cyc-chart val-river">
-    <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="本益比河流圖" style="height:150px">
-      ${lines('hi')}${lines('avg')}${lines('lo')}${lines('c')}
-      <g class="val-river__hit">${hits}</g>
-    </svg>
-    <div class="cyc-chart__years">${ticks}</div>
-  </figure>
-  <p class="gy-keys"><span class="cyc-key val-river__key--c">收盤</span><span class="cyc-key val-river__key--hi">平均最高 ${fmt(b.hi, 1)} 倍</span>
-    <span class="cyc-key val-river__key--avg">平均 ${fmt(b.avg, 1)} 倍</span><span class="cyc-key val-river__key--lo">平均最低 ${fmt(b.lo, 1)} 倍</span></p>`;
+  // lwc.js 畫：十字線移到哪個月，左上角列出那個月的收盤與三條線（兼圖例）
+  const at = (k) => rows.map(([, c, pe]) => (pe ? (c / pe) * k : null));
+  return `<div class="val-river">${LWChart.slot({
+    dates: rows.map(([m]) => m), month: true, digits: 1, height: 200,
+    series: [
+      { label: '收盤', data: rows.map(([, c]) => c), color: '--text', kind: 'line' },
+      { label: `偏貴 ${fmt(b.hi, 1)} 倍`, data: at(b.hi), color: '--side', dash: true, thin: true },
+      { label: `平均 ${fmt(b.avg, 1)} 倍`, data: at(b.avg), color: '--muted', dash: true, thin: true },
+      { label: `便宜 ${fmt(b.lo, 1)} 倍`, data: at(b.lo), color: '--star3', dash: true, thin: true },
+    ],
+    extra: (i) => (rows[i] && !rows[i][2] ? '虧損，沒有本益比' : ''),
+  })}</div>`;
 }
 
 // 搜尋結果最多列幾檔。打一個字（「電」）就會命中上百檔，全畫出來既慢也不是在找東西
@@ -909,6 +887,7 @@ function render() {
   $('#meta').textContent = `收盤 ${d.asof} · 本益比 ${d.peAsof} · 營收 ${d.revMonth}`;
   if (state.q.trim()) {
     $('#view').innerHTML = searchView(d);
+    LWChart.mount($('#view'));
     return;
   }
   const view = { market: marketView, theme: themeView, stock: stockView, pe: peView, income: incomeView, kd: kdView, backtest: backtestView, rules: rulesView }[state.view] || marketView;

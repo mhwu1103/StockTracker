@@ -172,38 +172,23 @@ function taiexState(tx) {
   };
 }
 
-/** 加權指數與三條均線的折線圖。SVG 直接畫，這一頁不值得為一張圖載一個圖表庫。 */
+/** 加權指數與三條均線的折線圖（lwc.js 畫：可拖曳縮放，十字線移到哪天，左上角列出那天的指數與均線）。 */
 function taiexChart(tx) {
   const c = tx.c;
   const from = Math.max(0, c.length - CHART_DAYS);
   const idx = [];
   for (let i = from; i < c.length; i += 1) idx.push(i);
-  const series = [
-    { key: 'c', label: '加權指數', cls: 'rule-line--c', v: idx.map((i) => c[i]) },
-    { key: 10, label: '10 日線', cls: 'rule-line--10', v: idx.map((i) => maAt(c, i, 10)) },
-    { key: 20, label: '月線', cls: 'rule-line--20', v: idx.map((i) => maAt(c, i, 20)) },
-    { key: 60, label: '季線', cls: 'rule-line--60', v: idx.map((i) => maAt(c, i, 60)) },
-  ];
-  const all = series.flatMap((s) => s.v).filter((v) => v !== null);
-  const lo = Math.min(...all);
-  const hi = Math.max(...all);
-  const W = 600;
-  const H = 180;
-  const pad = 6;
-  const x = (k) => pad + (k / Math.max(1, idx.length - 1)) * (W - pad * 2);
-  const y = (v) => pad + (1 - (v - lo) / (hi - lo || 1)) * (H - pad * 2);
-  const path = (v) => v.map((p, k) => (p === null ? null : `${x(k).toFixed(1)},${y(p).toFixed(1)}`))
-    .filter(Boolean).join(' ');
-
   return `<figure class="rule-chart">
-    <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img"
-         aria-label="加權指數最近 ${idx.length} 個交易日與 10 日線、月線、季線">
-      ${series.map((s) => `<polyline class="rule-line ${s.cls}" points="${path(s.v)}" />`).join('')}
-    </svg>
-    <figcaption>
-      ${series.map((s) => `<span class="rule-key ${s.cls}">${esc(s.label)}</span>`).join('')}
-      <span class="rule-key__range">${esc(tx.d[from])} ～ ${esc(tx.d[c.length - 1])}</span>
-    </figcaption>
+    ${LWChart.slot({
+      dates: idx.map((i) => tx.d[i]), digits: 0, emptyText: '—',
+      series: [
+        { label: '加權指數', color: '--text', data: idx.map((i) => c[i]) },
+        { label: '10 日線', color: '--accent', data: idx.map((i) => maAt(c, i, 10)), thin: true },
+        { label: '月線', color: '--star2', data: idx.map((i) => maAt(c, i, 20)), thin: true },
+        { label: '季線', color: '--star1', data: idx.map((i) => maAt(c, i, 60)), thin: true },
+      ],
+    })}
+    <figcaption><span class="rule-key__range">${esc(tx.d[from])} ～ ${esc(tx.d[c.length - 1])}</span></figcaption>
   </figure>`;
 }
 
@@ -562,6 +547,7 @@ function render() {
     rulesCard(),
   ].join('');
   if (openAdd && !state.draft) $('.rule-add').open = true;
+  LWChart.mount($('#view'));
 }
 
 function savePos() {

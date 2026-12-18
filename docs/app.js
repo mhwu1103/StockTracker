@@ -3,11 +3,9 @@
 const DATA = 'data';
 const TOP = 200;                       // 排行榜與進出榜的門檻
 const KEPT = 300;                      // daily/*.json 每天留幾名（twse.py 的 TOP_N）
-const CHART_CDN = 'https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js';
-// K 線另外用 TradingView 的 Lightweight Charts（見 drawCandles）。版號釘死，升級要重看 API
-const KLINE_CDN = 'https://cdn.jsdelivr.net/npm/lightweight-charts@5.4.0/dist/lightweight-charts.standalone.production.js';
+// 圖表一律用 TradingView 的 Lightweight Charts：K 線見 drawCandles，其他日期軸的圖見 lwc.js（CDN 網址也在那裡）
 
-// 圖表線色。Chart.js 吃不到 CSS 變數，只能寫死；深淺色模式都看得清楚的中間色調。
+// 圖表線色。圖表元件吃不到 CSS 變數，只能寫死；深淺色模式都看得清楚的中間色調。
 const LINE = { rank: '#2f6fed', market: '#2f6fed', top200: '#7b61ff', top10: '#d92d20' };
 
 // K 線：台股習慣紅漲綠跌，與 style.css 的 --up／--down 同一個調子。
@@ -2986,68 +2984,21 @@ function lifetimeStats(byDate) {
   };
 }
 
-function loadChartJs() {
-  if (!loadChartJs.promise) {
-    loadChartJs.promise = new Promise((resolve, reject) => {
-      const tag = document.createElement('script');
-      tag.src = CHART_CDN;
-      tag.onload = () => resolve(window.Chart);
-      tag.onerror = () => reject(new Error('圖表元件載入失敗（離線時無法繪圖）'));
-      document.head.appendChild(tag);
-    });
-  }
-  return loadChartJs.promise;
-}
-
 function destroyCharts() {
   state.charts.forEach((c) => c.destroy());
   state.charts = [];
 }
 
 /**
- * series：[{ data, color, label }]，單線就給一個元素（單線才填色，多線只畫線）。
- * suffix 會接在 tooltip 數值後面（例如 ' %'）；資料為 null 代表當日沒有值。
+ * 日期軸的折線圖（Lightweight Charts，畫法在 lwc.js）。
+ * series：[{ data, color, label, dash, thin }]，單線就給一個元素（單線才填色，多線只畫線）。
+ * suffix 會接在左上角說明列的數值後面（例如 ' %'）；資料為 null 代表當日沒有值，線在那裡斷開。
+ * reverse：y 軸反過來（名次 1 在上）。
  */
-function drawLine(Chart, canvas, labels, series, { reverse = false, suffix = '', emptyText = '未進榜' } = {}) {
-  const chart = new Chart(canvas, {
-    type: 'line',
-    data: {
-      labels,
-      datasets: series.map((s) => ({
-        label: s.label,
-        data: s.data,
-        borderColor: s.color,
-        backgroundColor: `${s.color}22`,
-        borderWidth: s.thin ? 1.5 : 2,
-        borderDash: s.dash || [],
-        pointRadius: 0,
-        tension: 0.2,
-        spanGaps: false,
-        fill: series.length === 1,
-      })),
-    },
-    options: {
-      responsive: true,
-      maintainAspectRatio: false,
-      interaction: { mode: 'index', intersect: false },
-      plugins: {
-        legend: { display: series.length > 1, labels: { boxWidth: 12, font: { size: 11 } } },
-        tooltip: {
-          callbacks: {
-            label: (c) => {
-              const v = c.parsed.y;
-              return `${c.dataset.label}：${v === null || v === undefined ? emptyText : v + suffix}`;
-            },
-          },
-        },
-      },
-      scales: {
-        x: { ticks: { maxTicksLimit: 5, font: { size: 10 } }, grid: { display: false } },
-        y: { reverse, ticks: { font: { size: 10 } }, grid: { color: 'rgba(128,128,128,.18)' } },
-      },
-    },
-  });
-  state.charts.push(chart);
+function drawLine(LWC, box, labels, series, { reverse = false, suffix = '', emptyText = '未進榜', digits = 2 } = {}) {
+  const handle = LWChart.draw(LWC, box, { dates: labels, series, invert: reverse, suffix, emptyText, digits });
+  state.charts.push(handle);
+  return handle;
 }
 
 /** 簡單移動平均；湊不滿 win 天的位置留 null，不用手上有幾天就除幾天。 */
@@ -3122,24 +3073,12 @@ function aggregateKline(series, period) {
 
 /**
  * 日 K 線用 TradingView 的 Lightweight Charts（Apache 2.0）畫：真的 K 線、可以拖曳與滾輪縮放、
- * 十字線。其他圖表還是 Chart.js，所以兩套各自按需載入。
+ * 十字線。其他日期軸的圖（成交值、法人、營收、融資……）也是同一套，載入統一交給 lwc.js，只抓一次。
  *
  * 授權要求標示 TradingView：圖角落的 logo（attributionLogo）預設開著，別關掉。
  */
 function loadKlineLib() {
-  if (!loadKlineLib.promise) {
-    loadKlineLib.promise = new Promise((resolve, reject) => {
-      const tag = document.createElement('script');
-      tag.src = KLINE_CDN;
-      tag.onload = () => resolve(window.LightweightCharts);
-      tag.onerror = () => {
-        loadKlineLib.promise = null;      // 下次換頁還能再試
-        reject(new Error('K 線元件載入失敗（離線時無法繪圖）'));
-      };
-      document.head.appendChild(tag);
-    });
-  }
-  return loadKlineLib.promise;
+  return LWChart.load();
 }
 
 /**
@@ -3629,43 +3568,11 @@ function instiAvgPrice(rows, key, win) {
 }
 
 /** 堆疊長條圖。三邊疊在一起，零軸上下各自是買超與賣超。 */
-function drawStack(Chart, canvas, labels, series, suffix = '') {
-  const chart = new Chart(canvas, {
-    type: 'bar',
-    data: {
-      labels,
-      datasets: series.map((s) => ({
-        label: s.label,
-        data: s.data,
-        backgroundColor: s.color,
-        borderWidth: 0,
-        categoryPercentage: 1,
-        barPercentage: 0.85,
-      })),
-    },
-    options: {
-      responsive: true,
-      maintainAspectRatio: false,
-      interaction: { mode: 'index', intersect: false },
-      plugins: {
-        legend: { labels: { boxWidth: 12, font: { size: 11 } } },
-        tooltip: {
-          callbacks: {
-            label: (c) => `${c.dataset.label}：${c.parsed.y > 0 ? '+' : ''}${num(c.parsed.y, 2)}${suffix}`,
-          },
-        },
-      },
-      scales: {
-        x: { stacked: true, ticks: { maxTicksLimit: 5, font: { size: 10 } }, grid: { display: false } },
-        y: {
-          stacked: true,
-          ticks: { font: { size: 10 } },
-          grid: { color: 'rgba(128,128,128,.18)' },
-        },
-      },
-    },
-  });
-  state.charts.push(chart);
+function drawStack(LWC, box, labels, series, suffix = '') {
+  const handle = LWChart.draw(LWC, box, { dates: labels, stack: true, suffix, emptyText: '0',
+    series: series.map((s) => ({ ...s, kind: 'bar', signed: true })) });
+  state.charts.push(handle);
+  return handle;
 }
 
 // 個股的月營收走勢：revenue/stock/<代號前兩碼>.json（build_revenue.py），同一份檔裡約百來檔，
@@ -3713,56 +3620,28 @@ function revenueCard(rows) {
       <div class="stat"><b>${last.hi ? '是' : '否'}</b><span>創 ${REV_HI} 個月新高</span></div>
       <div class="stat"><b>${run}</b><span>連續年增（月）</span></div>
     </div>
-    <div class="chart-box"><canvas id="c-rev"></canvas></div>
+    <div class="chart-box lwc" id="c-rev"></div>
     <p class="note">藍色的那幾根是創 ${REV_HI} 個月新高的月份（比前 ${REV_HI} 個月都高），這一段有 ${highs} 個月；灰色是其他月份。
       營收是公司自己申報的當月數字，沒有季節調整——要看成長看下面的年增率。</p>
-    <div class="chart-box"><canvas id="c-revyoy"></canvas></div>
+    <div class="chart-box lwc" id="c-revyoy"></div>
     <p class="note">年增率＝跟去年同月比。建設公司交屋才認列營收，年增率常會跳到幾千 %，那不是生意變好。
       <a class="linky" href="rev.html">看這個月誰剛公布營收 →</a></p>
   </section>`;
 }
 
-function drawRevenue(Chart, rows) {
+function drawRevenue(LWC, rows) {
   const shown = rows.slice(-REV_MONTHS);
   const labels = shown.map((r) => r.m);
-  const chart = new Chart($('#c-rev'), {
-    type: 'bar',
-    data: {
-      labels,
-      datasets: [{
-        label: '營收（億）',
-        data: shown.map((r) => r.rev),
-        backgroundColor: shown.map((r) => (r.hi ? LINE.rank : 'rgba(128,128,128,.45)')),
-        borderWidth: 0,
-        borderRadius: 2,
-        categoryPercentage: 1,
-        barPercentage: 0.8,
-      }],
-    },
-    options: {
-      responsive: true,
-      maintainAspectRatio: false,
-      plugins: {
-        legend: { display: false },
-        tooltip: {
-          callbacks: {
-            label: (c) => {
-              const r = shown[c.dataIndex];
-              const yoy = r.yoy === null ? '—' : `${r.yoy > 0 ? '+' : ''}${num(r.yoy, 1)}%`;
-              return `營收 ${num(r.rev, 2)} 億　年增 ${yoy}${r.hi ? '　創 12 個月新高' : ''}`;
-            },
-          },
-        },
-      },
-      scales: {
-        x: { ticks: { maxTicksLimit: 6, font: { size: 10 } }, grid: { display: false } },
-        y: { beginAtZero: true, ticks: { font: { size: 10 } }, grid: { color: 'rgba(128,128,128,.18)' } },
-      },
-    },
-  });
-  state.charts.push(chart);
-  drawLine(Chart, $('#c-revyoy'), labels, [{ data: shown.map((r) => r.yoy), color: LINE.top10, label: '年增率' }],
-    { suffix: '%', emptyText: '沒有' });
+  state.charts.push(LWChart.draw(LWC, $('#c-rev'), {
+    dates: labels, month: true, emptyText: '沒有',
+    series: [{ kind: 'bar', label: '營收（億）', data: shown.map((r) => r.rev), color: 'rgba(128,128,128,.45)',
+      colors: shown.map((r) => (r.hi ? LINE.rank : null)) }],
+    extra: (i) => (shown[i] && shown[i].hi ? `創 ${REV_HI} 個月新高` : ''),
+  }));
+  state.charts.push(LWChart.draw(LWC, $('#c-revyoy'), {
+    dates: labels, month: true, suffix: '%', digits: 1, emptyText: '沒有', zero: true,
+    series: [{ kind: 'baseline', label: '年增率', data: shown.map((r) => r.yoy), signed: true }],
+  }));
 }
 
 // --------------------------------------------------------------------------
@@ -3982,7 +3861,7 @@ async function renderStock(view, code) {
         <div class="stat"><b>${avgPrice === null ? '—' : num(avgPrice, 2)}</b><span>${esc(avgLabel)}</span></div>
         <div class="stat"><b>${pair(insti.filter((r) => r.fo > 0).length, insti.filter((r) => r.fo < 0).length)}</b><span>外資買 / 賣 天數</span></div>
       </div>
-      <div class="chart-box"><canvas id="c-insti"></canvas></div>
+      <div class="chart-box lwc" id="c-insti"></div>
       <p class="note">紅綠是買賣方向、三種顏色是三邊法人，零軸上下分開堆疊。
         金額是<b>估算</b>的：官方的個股資料只有股數，這裡一律是「買賣超股數 ×
         當日收盤價」。</p>
@@ -3996,11 +3875,11 @@ async function renderStock(view, code) {
     ${revenueCard(revenue)}
     ${ranked ? `<section class="card">
       <h2>成交值排名走勢 <small>斷線＝當日未進前 300</small></h2>
-      <div class="chart-box"><canvas id="c-rank"></canvas></div>
+      <div class="chart-box lwc" id="c-rank"></div>
     </section>
     <section class="card">
       <h2>成交值走勢 <small>億元</small></h2>
-      <div class="chart-box"><canvas id="c-value"></canvas></div>
+      <div class="chart-box lwc" id="c-value"></div>
     </section>` : ''}
     <p class="hint"><a class="linky" href="#/holders/${code}">看這一檔的大股東持股趨勢 →</a></p>`;
 
@@ -4059,18 +3938,18 @@ async function renderStock(view, code) {
       };
       await state.klineRedraw();
     }
-    const Chart = await loadChartJs();
+    const LWC = await LWChart.load();
     if (insti.length) {
-      drawStack(Chart, $('#c-insti'), insti.map((r) => r.date), [
+      drawStack(LWC, $('#c-insti'), insti.map((r) => r.date), [
         { label: '外資', data: insti.map((r) => Number(r.fo.toFixed(2))), color: INSTI_COLORS.fo },
         { label: '投信', data: insti.map((r) => Number(r.tr.toFixed(2))), color: INSTI_COLORS.tr },
         { label: '自營', data: insti.map((r) => Number(r.de.toFixed(2))), color: INSTI_COLORS.de },
       ], ' 億');
     }
-    if (revenue.length) drawRevenue(Chart, revenue);
+    if (revenue.length) drawRevenue(LWC, revenue);
     if (ranked) {
-      drawLine(Chart, $('#c-rank'), labels, [{ data: ranks, color: LINE.rank, label: '名次' }], { reverse: true });
-      drawLine(Chart, $('#c-value'), labels, [{ data: values, color: LINE.top10, label: '成交值(億)' }]);
+      drawLine(LWC, $('#c-rank'), labels, [{ data: ranks, color: LINE.rank, label: '名次' }], { reverse: true, digits: 0 });
+      drawLine(LWC, $('#c-value'), labels, [{ data: values, color: LINE.top10, label: '成交值(億)' }]);
     }
   } catch (err) {
     document.querySelectorAll('.chart-box').forEach((box) => {
@@ -4619,14 +4498,14 @@ async function renderHolderStock(view, index, code) {
     </section>
     <section class="card">
       <h2>持股比例 <small>佔集保庫存數 %</small></h2>
-      <div class="chart-box"><canvas id="c-holder"></canvas></div>
+      <div class="chart-box lwc" id="c-holder"></div>
       <p class="note">${esc(lotsText())}已經把千張大戶算在裡面，所以那兩條線永遠上下夾著；
         中間 100 張到門檻之間的那一段不畫，它是三條線之外的餘數。
         ${points.length < 8 ? '目前的資料日還很少，看得出高低但看不出節奏。' : ''}</p>
     </section>
     <section class="card">
       <h2>股東人數 <small>集保帳戶數</small></h2>
-      <div class="chart-box"><canvas id="c-holder-people"></canvas></div>
+      <div class="chart-box lwc" id="c-holder-people"></div>
       <p class="note">股數不變的前提下，人數變少就是籌碼在集中、人數變多就是在分散。
         除權息、增資與股票分割會讓人數階梯式跳動，那不是籌碼流動。</p>
     </section>
@@ -4641,9 +4520,9 @@ async function renderHolderStock(view, index, code) {
       <a class="linky" href="#/stock/${esc(code)}">看這一檔的排名與 K 線</a></p>`;
 
   try {
-    const Chart = await loadChartJs();
+    const LWC = await LWChart.load();
     const labels = points.map((p) => p.d);
-    drawLine(Chart, $('#c-holder'), labels, [
+    drawLine(LWC, $('#c-holder'), labels, [
       { data: points.map((p) => bigAt(p.v)), color: HLINE.big, label: lotsText() },
       // 門檻已經選在千張時，第二條線會與第一條完全重疊，畫了只是把圖例佔掉
       ...(state.holderLots === 1000 ? [] : [
@@ -4651,7 +4530,7 @@ async function renderHolderStock(view, index, code) {
       ]),
       { data: points.map((p) => smallAt(p.v)), color: HLINE.small, label: '散戶 100 張以下' },
     ], { suffix: ' %', emptyText: '無資料' });
-    drawLine(Chart, $('#c-holder-people'), labels, [
+    drawLine(LWC, $('#c-holder-people'), labels, [
       { data: points.map((p) => p.v[H_PEOPLE]), color: HLINE.people, label: '股東人數' },
     ], { suffix: ' 人', emptyText: '無資料' });
   } catch (err) {
@@ -6376,7 +6255,7 @@ async function renderSector(view) {
 // 族群頁是一張表，適合查數字；這一頁是兩張圖，適合一眼看出形狀：
 //   資金地圖   面積＝今日成交值、顏色＝相對基準日的增減 → 錢在哪裡、往哪個方向動
 //   量價四象限 橫軸＝成交值增減、縱軸＝加權漲跌       → 這些錢是買上去還是砍下來
-// 兩張都用純 DOM／SVG 畫，不依賴 Chart.js：離線時也要看得到。
+// 兩張都用純 DOM／SVG 畫，不依賴圖表元件：離線時也要看得到。
 // --------------------------------------------------------------------------
 
 /** squarified treemap（Bruls et al.）：回傳每塊的 x/y/w/h，單位與傳入的矩形相同。 */
@@ -7646,22 +7525,22 @@ async function renderMarket(view) {
       share(ser.top10Values[at]), ser.marketValues[at], dod)}
     <section class="card">
       <h2>成交值走勢 <small>億元</small></h2>
-      <div class="chart-box"><canvas id="c-market"></canvas></div>
+      <div class="chart-box lwc" id="c-market"></div>
     </section>
     <section class="card">
       <h2>資金集中度 <small>前 N 大佔大盤成交值的比重</small></h2>
-      <div class="chart-box"><canvas id="c-share"></canvas></div>
+      <div class="chart-box lwc" id="c-share"></div>
       <p class="note">往上代表錢集中到少數幾檔，往下代表資金擴散到更多股票。</p>
     </section>
     <div id="margin-box"></div>`;
 
   try {
-    const Chart = await loadChartJs();
-    drawLine(Chart, $('#c-market'), labels, [
+    const LWC = await LWChart.load();
+    drawLine(LWC, $('#c-market'), labels, [
       { data: market, color: LINE.market, label: scopeLabel() },
       { data: top200, color: LINE.top200, label: '前 200 大' },
     ], { emptyText: '無資料' });
-    drawLine(Chart, $('#c-share'), labels, [
+    drawLine(LWC, $('#c-share'), labels, [
       { data: ratioSeries(top200, market), color: LINE.top200, label: '前 200 大' },
       { data: ratioSeries(top10, market), color: LINE.top10, label: '前 10 大' },
     ], { suffix: '%', emptyText: '無資料' });
@@ -7961,38 +7840,38 @@ async function renderMarginBox(box) {
     </section>
     ${x.hasIndex ? `<section class="card">
       <h2>融資 vs 加權指數 <small>期間第一天 = 100</small></h2>
-      <div class="chart-box"><canvas id="c-margin-rel"></canvas></div>
+      <div class="chart-box lwc" id="c-margin-rel"></div>
       <p class="note">兩條線一起走是常態；融資那條明顯跑得比指數快，就是散戶加槓桿的速度超過行情。</p>
     </section>
     <section class="card">
       <h2>${MARGIN_WIN} 日變化 <small>%</small></h2>
-      <div class="chart-box"><canvas id="c-margin-chg"></canvas></div>
+      <div class="chart-box lwc" id="c-margin-chg"></div>
       <p class="note">紅線＝融資減指數的差距；灰色虛線＝追價過快的門檻（當天以前所有日子的前
         ${MARGIN_HOT * 100}%，所以會隨時間移動）。紅線越過虛線就是追價過快，回到虛線下就解除。</p>
     </section>
     ${marginGuideCard(x)}` : ''}
     <section class="card">
       <h2>大盤融資維持率 <small>%</small></h2>
-      <div class="chart-box"><canvas id="c-margin-mt"></canvas></div>
+      <div class="chart-box lwc" id="c-margin-mt"></div>
       <p class="note">低於 ${MARGIN_FLOOR}% 算斷頭區。五年內最低是 2025-04 的 130%，2022 年兩次低點都在 139% 上下。</p>
     </section>
     ${marginRelationCard(x)}`;
 
   try {
-    const Chart = await loadChartJs();
+    const LWC = await LWChart.load();
     if (x.hasIndex) {
-      drawLine(Chart, $('#c-margin-rel'), labels, [
+      drawLine(LWC, $('#c-margin-rel'), labels, [
         { data: rebase(cut(x.amt)), color: MLINE.margin, label: '融資餘額' },
         { data: rebase(cut(x.ix)), color: MLINE.taiex, label: '加權指數' },
       ], { emptyText: '無資料' });
-      drawLine(Chart, $('#c-margin-chg'), labels, [
+      drawLine(LWC, $('#c-margin-chg'), labels, [
         { data: round1(cut(x.chg)), color: MLINE.margin, label: `融資 ${MARGIN_WIN} 日` },
         { data: round1(cut(x.ixChg)), color: MLINE.taiex, label: `指數 ${MARGIN_WIN} 日` },
         { data: round1(cut(x.spreads)), color: MLINE.spread, label: '差距（融資 − 指數）' },
         { data: round1(cut(x.hotLines)), color: MLINE.hot, label: '追價過快門檻', dash: [6, 4], thin: true },
       ], { suffix: '%', emptyText: '無資料' });
     }
-    drawLine(Chart, $('#c-margin-mt'), labels, [
+    drawLine(LWC, $('#c-margin-mt'), labels, [
       { data: cut(x.mt), color: MLINE.mt, label: '維持率' },
     ], { suffix: '%', emptyText: '無資料' });
   } catch (err) {
@@ -8448,7 +8327,7 @@ async function renderQuoteItem(view, index, rawId) {
     <div class="controls">${pills('quotechart', QUOTE_CHART_SPANS, state.quoteChart)}</div>
     <section class="card">
       <h2>報價走勢 <small>${esc(quoteUnit(item))}</small></h2>
-      <div class="chart-box"><canvas id="c-quote"></canvas></div>
+      <div class="chart-box lwc" id="c-quote"></div>
       <p class="note">${points.length >= 2
         ? `區間高 ${quoteNum(high)}、低 ${quoteNum(low)}，目前在區間的 ${
             high === low ? '—' : `${(((item.last.v - low) / (high - low)) * 100).toFixed(0)}%`} 位置。
@@ -8457,7 +8336,7 @@ async function renderQuoteItem(view, index, rawId) {
     </section>
     <section class="card" id="quote-vs">
       <h2>報價 × 族群成交值 <small>以區間首日為 100</small></h2>
-      <div class="chart-box"><canvas id="c-quote-vs"></canvas></div>
+      <div class="chart-box lwc" id="c-quote-vs"></div>
       <p class="note">兩條線的單位不同（一邊是報價、一邊是億元），所以都換算成
         以區間第一天為 100 的指數。報價在下一次更新之前維持不變（畫成水平段），
         族群成交值只含當天排進前 300 名的成分股，沒進榜的日子斷線。</p>
@@ -8465,9 +8344,9 @@ async function renderQuoteItem(view, index, rawId) {
     <p class="hint"><a class="linky" href="#/quote">← 回報價清單</a>
       ${cat.url ? `<a class="linky" href="${esc(cat.url)}" target="_blank" rel="noopener">來源頁</a>` : ''}</p>`;
 
-  let Chart;
+  let LWC;
   try {
-    Chart = await loadChartJs();
+    LWC = await LWChart.load();
   } catch (err) {
     view.querySelectorAll('.chart-box').forEach((box) => {
       box.innerHTML = `<p class="hint">${esc(err.message)}</p>`;
@@ -8475,15 +8354,15 @@ async function renderQuoteItem(view, index, rawId) {
     return;
   }
 
-  drawLine(Chart, $('#c-quote'), points.map((p) => p.d), [
+  drawLine(LWC, $('#c-quote'), points.map((p) => p.d), [
     { data: values, color: QLINE.quote, label: item.name },
   ], { emptyText: '無報價' });
 
-  await drawQuoteVsTheme(Chart, item, points);
+  await drawQuoteVsTheme(LWC, item, points);
 }
 
 /** 把報價與族群成交值疊在交易日軸上。族群對不起來時整張卡收起來，不要留一張空圖。 */
-async function drawQuoteVsTheme(Chart, item, points) {
+async function drawQuoteVsTheme(LWC, item, points) {
   const box = $('#quote-vs');
   if (!box) return;
   const all = item.themes || [];
@@ -8512,7 +8391,7 @@ async function drawQuoteVsTheme(Chart, item, points) {
   }
 
   const quoteLine = indexTo100(stepOnto(axis, points.map((p) => p.d), points.map((p) => p.v)));
-  drawLine(Chart, $('#c-quote-vs'), axis, [
+  drawLine(LWC, $('#c-quote-vs'), axis, [
     { data: quoteLine, color: QLINE.quote, label: `${item.name}（報價）` },
     { data: indexTo100(totals), color: QLINE.theme, label: `${primary} 成交值` },
   ], { emptyText: '無資料' });

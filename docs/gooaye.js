@@ -64,41 +64,21 @@ function verdictTag(v) {
 }
 
 // --------------------------------------------------------------------------
-// 折線圖：每一條線各自的刻度不一樣時（指數與均線同刻度、融資與維持率不同刻度），各畫各的
+// 折線圖：每一條線各自的刻度不一樣時（指數與均線同刻度、融資與維持率不同刻度），各畫各的。
+// lwc.js（TradingView Lightweight Charts）畫：可拖曳縮放，十字線移到哪天，左上角列出那天的數字（兼圖例）
 // --------------------------------------------------------------------------
-function lineChart(dates, series, { height = 150, label = '' } = {}) {
-  const W = 600;
-  const H = 180;
-  const pad = 6;
-  const all = series.flatMap((s) => s.v).filter((v) => v !== null && v !== undefined);
-  if (!all.length) return '';
-  const lo = Math.min(...all);
-  const hi = Math.max(...all);
-  const n = dates.length;
-  const x = (k) => pad + (k / Math.max(1, n - 1)) * (W - pad * 2);
-  const y = (v) => pad + (1 - (v - lo) / (hi - lo || 1)) * (H - pad * 2);
-  const path = (v) => v.map((p, k) => (p === null || p === undefined ? null : `${x(k).toFixed(1)},${y(p).toFixed(1)}`))
-    .filter(Boolean).join(' ');
-  // 標月份：資料超過一年標每年一月，不到一年標每季第一個月
-  const ticks = [];
-  let last = '';
-  const long = n > 300;
-  dates.forEach((d, k) => {
-    const m = d.slice(0, 7);
-    if (m === last) return;
-    last = m;
-    const mm = Number(d.slice(5, 7));
-    if (long ? mm === 1 : mm % 3 === 1) {
-      ticks.push(`<span style="left:${(x(k) / W) * 100}%">${long ? d.slice(0, 4) : `${d.slice(2, 4)}/${mm}`}</span>`);
-    }
+const LINE_STYLE = {
+  'cyc-line--mkt': { color: '--text' },
+  'gy-line--ma60': { color: '--accent', thin: true },
+  'gy-line--ma240': { color: '--star1', thin: true, dash: true },
+};
+
+function lineChart(dates, series, { height = 0, digits = 0, suffix = '' } = {}) {
+  if (!series.some((s) => s.v.some((x) => x !== null && x !== undefined))) return '';
+  return LWChart.slot({
+    dates, digits, suffix, ...(height ? { height } : {}),
+    series: series.map((s) => ({ ...LINE_STYLE[s.cls], label: s.label, data: s.v })),
   });
-  return `<figure class="cyc-chart">
-    <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="${esc(label)}" style="height:${height}px">
-      ${series.map((s) => `<polyline class="cyc-line ${s.cls}" points="${path(s.v)}"/>`).join('')}
-    </svg>
-    <div class="cyc-chart__years">${ticks.join('')}</div>
-    <div class="cyc-chart__range">上 ${fmt(hi, 0)}　下 ${fmt(lo, 0)}</div>
-  </figure>`;
 }
 
 // --------------------------------------------------------------------------
@@ -354,9 +334,8 @@ function taiexCard(t) {
       <div class="stat"><b class="sm">${t.ma60_up ? '往上' : '往下'}</b><span>季線方向（比 5 天前）</span></div>
       <div class="stat"><b class="${dir(d240)}">${pct(d240, 1)}</b><span>距年線${t.ma240 ? `（${fmt(t.ma240, 0)}）` : ''}</span></div>
     </div>
-    ${lineChart(s.d, [{ v: s.c, cls: 'cyc-line--mkt' }, { v: s.ma60, cls: 'gy-line--ma60' }, { v: s.ma240, cls: 'gy-line--ma240' }],
-      { label: '加權指數與季線、年線' })}
-    <p class="gy-keys"><span class="cyc-key cyc-line--mkt">加權指數</span><span class="cyc-key gy-line--ma60">季線</span><span class="cyc-key gy-line--ma240">年線</span></p>
+    ${lineChart(s.d, [{ v: s.c, cls: 'cyc-line--mkt', label: '加權指數' }, { v: s.ma60, cls: 'gy-line--ma60', label: '季線' },
+      { v: s.ma240, cls: 'gy-line--ma240', label: '年線' }])}
     <ul class="rule-rules">
       <li>${verdictTag(R60.verdict)} <b>${esc(R60.rule)}</b><span>${esc(R60.stat)}。${esc(R60.note)}</span></li>
       <li>${verdictTag(R240.verdict)} <b>${esc(R240.rule)}</b><span>${esc(R240.stat)}。${d240 !== null && d240 < 0
@@ -378,10 +357,8 @@ function marginCard(m) {
       <div class="stat"><b>${fmt(m.sr, 2)}%</b><span>券資比</span></div>
       <div class="stat"><b>${m.pct}</b><span>融資餘額在 ${esc(m.since.slice(0, 7))} 以來的百分位</span></div>
     </div>
-    ${lineChart(s.d, [{ v: s.amt, cls: 'cyc-line--mkt' }], { height: 110, label: '融資餘額（億）' })}
-    <p class="gy-keys"><span class="cyc-key cyc-line--mkt">融資餘額（億）</span></p>
-    ${lineChart(s.d, [{ v: s.mt, cls: 'gy-line--ma60' }], { height: 110, label: '大盤融資維持率（%）' })}
-    <p class="gy-keys"><span class="cyc-key gy-line--ma60">大盤融資維持率（%）</span></p>
+    ${lineChart(s.d, [{ v: s.amt, cls: 'cyc-line--mkt', label: '融資餘額' }], { height: 180, suffix: ' 億' })}
+    ${lineChart(s.d, [{ v: s.mt, cls: 'gy-line--ma60', label: '大盤融資維持率' }], { height: 180, digits: 1, suffix: '%' })}
     ${R ? `<ul class="rule-rules"><li>${verdictTag(R.verdict)} <b>${esc(R.rule)}</b><span>${esc(R.stat)}${R.note ? `。${esc(R.note)}` : ''}</span></li></ul>` : ''}
     <p class="note">維持率官方沒有公布，這裡是 Σ（各檔融資餘額 × 當日收盤）÷ 融資金額，市場上流傳的數字也是這樣估的。
       上市融資成數六成，剛買進時約 166%，跌到 130% 附近開始有追繳、斷頭賣壓。資料期間最低是 ${esc(m.mt_min_d)} 的 ${fmt(m.mt_min, 1)}%。</p>
@@ -405,10 +382,8 @@ function macroCard(x) {
       ${ic ? `<div class="stat"><b>${pct(ic.yoy, 0)}</b><span>初領失業金年增（四週平均）</span></div>` : ''}
       ${x.cpi ? `<div class="stat"><b>${fmt(x.cpi.v, 1)}%</b><span>CPI 年增（${esc(x.cpi.d.slice(0, 7))}）</span></div>` : ''}
     </div>
-    ${vix?.series ? lineChart(vix.series.d, [{ v: vix.series.v, cls: 'cyc-line--mkt' }], { height: 100, label: 'VIX' }) : ''}
-    <p class="gy-keys"><span class="cyc-key cyc-line--mkt">VIX</span></p>
-    ${oil?.series ? lineChart(oil.series.d, [{ v: oil.series.v, cls: 'gy-line--ma240' }], { height: 100, label: '布蘭特原油' }) : ''}
-    <p class="gy-keys"><span class="cyc-key gy-line--ma240">布蘭特（美元／桶）</span></p>
+    ${vix?.series ? lineChart(vix.series.d, [{ v: vix.series.v, cls: 'cyc-line--mkt', label: 'VIX' }], { height: 180, digits: 1 }) : ''}
+    ${oil?.series ? lineChart(oil.series.d, [{ v: oil.series.v, cls: 'gy-line--ma240', label: '布蘭特（美元／桶）' }], { height: 180, digits: 1 }) : ''}
     <ul class="rule-rules">
       <li>${verdictTag(RV.verdict)} <b>${esc(RV.rule)}</b><span>${esc(RV.stat)}。${vix && vix.v >= 30
         ? '<b class="rule-good">現在就在 30 以上。</b>' : `現在 ${fmt(vix?.v, 1)}，沒有觸發。`}</span></li>
@@ -460,6 +435,7 @@ function render() {
   else if (state.tab === 'rules') body = rulesView();
   else body = todayView();
   $('#view').innerHTML = head + body;
+  LWChart.mount($('#view'));
 }
 
 function bind() {

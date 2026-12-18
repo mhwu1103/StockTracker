@@ -51,38 +51,17 @@ function pills(name, options, current) {
     .join('')}</div>`;
 }
 
-// 淨值圖：策略與 0050 同一個刻度（起點都是 1）
-function equityChart(c, label) {
+// 淨值圖：策略與 0050 同一個刻度（起點都是 1，畫成累積報酬 %）。lwc.js 畫，十字線移到哪天左上角列哪天
+function equityChart(c) {
   if (!c || c.dates.length < 2) return '';
-  const W = 600;
-  const H = 180;
-  const pad = 6;
-  const all = [...c.eq, ...c.bench].filter((v) => v !== null && v !== undefined);
-  const lo = Math.min(...all);
-  const hi = Math.max(...all);
-  const n = c.dates.length;
-  const x = (k) => pad + (k / Math.max(1, n - 1)) * (W - pad * 2);
-  const y = (v) => pad + (1 - (v - lo) / (hi - lo || 1)) * (H - pad * 2);
-  const path = (v) => v.map((p, k) => (p === null ? null : `${x(k).toFixed(1)},${y(p).toFixed(1)}`)).filter(Boolean).join(' ');
-  const ticks = [];
-  let last = '';
-  c.dates.forEach((d, k) => {
-    const m = d.slice(0, 7);
-    if (m === last) return;
-    last = m;
-    const mm = Number(d.slice(5, 7));
-    if (n < 60 || mm % 3 === 1) ticks.push(`<span style="left:${(x(k) / W) * 100}%">${d.slice(2, 4)}/${mm}</span>`);
+  const ret = (v) => v.map((p) => (p === null || p === undefined ? null : (p - 1) * 100));
+  return LWChart.slot({
+    dates: c.dates, zero: true, suffix: '%', digits: 1,
+    series: [
+      { label: '策略', data: ret(c.eq), color: '--accent', signed: true },
+      { label: '0050', data: ret(c.bench), color: '--muted', signed: true, thin: true },
+    ],
   });
-  return `<figure class="cyc-chart">
-    <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="${esc(label)}" style="height:160px">
-      <line class="cyc-chart__zero" x1="0" x2="${W}" y1="${y(1).toFixed(1)}" y2="${y(1).toFixed(1)}"/>
-      <polyline class="cyc-line cyc-line--mkt" points="${path(c.bench)}"/>
-      <polyline class="cyc-line cyc-line--stk" points="${path(c.eq)}"/>
-    </svg>
-    <div class="cyc-chart__years">${ticks.join('')}</div>
-    <div class="cyc-chart__range">上 ${pct((hi - 1) * 100)}　下 ${pct((lo - 1) * 100)}</div>
-  </figure>
-  <p class="gy-keys"><span class="cyc-key cyc-line--stk">策略</span><span class="cyc-key cyc-line--mkt">0050</span></p>`;
 }
 
 function statGrid(s) {
@@ -429,6 +408,7 @@ function render() {
   const body = state.tab === 'perf' ? perfView(d)
     : state.tab === 'rules' ? (isC() ? rulesViewC(d) : isB() ? rulesViewB(d) : rulesView(d)) : todayView(d);
   $('#view').innerHTML = head + body;
+  LWChart.mount($('#view'));
 }
 
 function bind() {
