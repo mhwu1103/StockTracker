@@ -3132,6 +3132,9 @@ button.ustag {
 /* 價值頁「本益比」分頁：全市場排行，左欄是名次而不是區間條 */
 .val-pe-row { grid-template-columns: 2.6rem 1fr auto; }
 .val-more { display: block; width: 100%; margin-top: 10px; }
-.val-pe-time input[type="range"] { flex: 1 1 auto; min-width: 0; accent-color: var(--accent, currentColor); }
-.val-pe-time .pill { flex: 0 0 auto; }
-.val-pe-month { flex: 0 0 auto; font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* 時間：年份一排 pill，選了過去的年份才展開 12 個月的格子（手機 6 欄、寬螢幕 12 欄） */
+.val-pe-months { flex: 1 1 auto; display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; }
+.cond .val-pe-months .pill { padding: 5px 0; justify-content: center; text-align: center; }
+.val-pe-months .pill:disabled { opacity: 0.35; cursor: default; }
+.val-pe-asof { margin: 2px 0 10px 54px; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+@media (min-width: 720px) { .val-pe-months { grid-template-columns: repeat(12, 1fr); } }

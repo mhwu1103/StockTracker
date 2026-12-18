@@ -440,7 +440,7 @@ function peView(d) {
   const months = peMonths(d);
   const latest = months[months.length - 1];
   const month = state.peMonth && months.includes(state.peMonth) && state.peMonth !== latest ? state.peMonth : null;
-  const idx = month ? months.indexOf(month) : months.length - 1;
+  const years = [...new Set(months.map((m) => m.slice(0, 4)))].reverse();
 
   let src = { d: d.peAsof, rows: all };
   if (month) {
@@ -486,12 +486,18 @@ function peView(d) {
       <p class="lede">全市場有本益比的個股，照<b>近四季</b>本益比直接排，虧損的不列。
       這是絕對數字，不同產業不能直接比——金融、營建、航運的本益比本來就低；排在最前面的個位數，常是賣地、處分投資這類一次性獲利撐出來的，點進去看營收與 EPS 再說。要看一檔跟它自己的歷史比貴不貴，用「估值」分頁。
       有色塊的是題材股或金融股，顯示它今天在自己歷史區間的位階。</p>
-      <div class="cond val-pe-time"><b>時間</b>
-        <button class="pill" data-pestep="-1" ${idx === 0 ? 'disabled' : ''} aria-label="上個月">◀</button>
-        <input type="range" id="pe-month" min="0" max="${months.length - 1}" value="${idx}" aria-label="月份">
-        <button class="pill" data-pestep="1" ${idx === months.length - 1 ? 'disabled' : ''} aria-label="下個月">▶</button>
-        <span class="val-pe-month" id="pe-month-label">${esc(month ? (src ? src.d : month) : d.peAsof)}${month ? '' : '（最新）'}</span>
-      </div>
+      <div class="cond"><b>時間</b><div class="pills">
+        <button class="pill ${month ? '' : 'active'}" data-peyear="now">最新</button>
+        ${years.map((y) => `<button class="pill ${month && month.startsWith(y) ? 'active' : ''}" data-peyear="${y}">${y}</button>`).join('')}
+      </div></div>
+      ${month ? `<div class="cond"><b>${esc(month.slice(0, 4))}</b><div class="val-pe-months">
+        ${Array.from({ length: 12 }, (_, k) => {
+    const ym = `${month.slice(0, 4)}-${String(k + 1).padStart(2, '0')}`;
+    const ok = months.includes(ym) && ym !== latest;
+    return `<button class="pill ${ym === month ? 'active' : ''}" data-pemonth="${ym}" ${ok ? '' : 'disabled'}>${k + 1} 月</button>`;
+  }).join('')}
+      </div></div>` : ''}
+      <p class="val-pe-asof">${month ? `${esc(src ? src.d : month)}（月底）的排行` : `${esc(d.peAsof)}，最新`}</p>
       <div class="cond"><b>排序</b>${pills('pesort', PE_SORTS, state.peSort)}</div>
       <div class="cond"><b>市場</b>${pills('pemk', PE_MARKETS, state.peMk)}</div>
       <div class="cond"><b>產業</b><select id="pe-ind"><option value="">全部產業</option>${inds
@@ -870,11 +876,19 @@ function bind() {
       state.peMk = ds.pemk;
       state.peN = PE_PAGE;
       save(KEYS.peMk, state.peMk);
-    } else if (ds.pestep) {
-      const months = peMonths(state.data);
-      const cur = state.peMonth && months.includes(state.peMonth) ? months.indexOf(state.peMonth) : months.length - 1;
-      const next = Math.max(0, Math.min(months.length - 1, cur + Number(ds.pestep)));
-      state.peMonth = next === months.length - 1 ? null : months[next];
+    } else if (ds.peyear) {
+      // 換年份時盡量留在同一個月；那一年沒有這個月（2019 之前、今年還沒到）就取那一年最後一個有的月
+      const months = peMonths(state.data).slice(0, -1);
+      if (ds.peyear === 'now') {
+        state.peMonth = null;
+      } else {
+        const mm = (state.peMonth || '').slice(5) || '12';
+        const inYear = months.filter((m) => m.startsWith(ds.peyear));
+        state.peMonth = inYear.includes(`${ds.peyear}-${mm}`) ? `${ds.peyear}-${mm}` : inYear[inYear.length - 1] || null;
+      }
+      state.peN = PE_PAGE;
+    } else if (ds.pemonth) {
+      state.peMonth = ds.pemonth;
       state.peN = PE_PAGE;
     } else if (ds.pemore) {
       state.peN += PE_PAGE;
@@ -899,22 +913,11 @@ function bind() {
   $('#view').addEventListener('change', (ev) => {
     if (ev.target.id === 'pe-ind') {
       state.peInd = ev.target.value;
-    } else if (ev.target.id === 'pe-month') {
-      const months = peMonths(state.data);
-      const i = Number(ev.target.value);
-      state.peMonth = i >= months.length - 1 ? null : months[i];
     } else {
       return;
     }
     state.peN = PE_PAGE;
     render();
-  });
-  // 拖曳時只改旁邊的月份字，放開（change）才重畫——重畫會把拉桿換掉，拖到一半就斷了
-  $('#view').addEventListener('input', (ev) => {
-    if (ev.target.id !== 'pe-month') return;
-    const months = peMonths(state.data);
-    const i = Number(ev.target.value);
-    $('#pe-month-label').textContent = i >= months.length - 1 ? `${state.data.peAsof}（最新）` : months[i];
   });
 }
 
