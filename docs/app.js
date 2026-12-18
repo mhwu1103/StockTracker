@@ -8610,11 +8610,23 @@ function applyShareParams(route) {
   return changed;
 }
 
+/**
+ * 沒帶 hash 進站（含 PWA 的 start_url）時到哪一頁。預設是「今天」；在今天頁選了
+ * 「設為首頁：成交值排行」的人照舊到 #/rank（存在 stocktracker.home，today.js 寫入）。
+ */
+function homeView() {
+  try {
+    return localStorage.getItem('stocktracker.home') === 'rank' ? 'rank' : 'today';
+  } catch (err) {
+    return 'today';
+  }
+}
+
 function parseHash() {
   const raw = location.hash.replace(/^#\/?/, '');
   const [path, qs] = raw.split('?');
   const parts = path.split('/').filter(Boolean);
-  return { view: parts[0] || 'rank', arg: parts[1] || null, params: new URLSearchParams(qs || '') };
+  return { view: parts[0] || homeView(), arg: parts[1] || null, params: new URLSearchParams(qs || '') };
 }
 
 function paintChrome() {
@@ -8695,7 +8707,8 @@ async function render() {
       paintChrome();
       return;
     }
-    if (route.view === 'market') await renderMarket(view);
+    if (route.view === 'today') await renderToday(view);   // today.js
+    else if (route.view === 'market') await renderMarket(view);
     else if (route.view === 'sector') await renderSector(view);
     else if (route.view === 'flow') await renderFlow(view);
     else if (route.view === 'instiflow') await renderInstiFlow(view);
