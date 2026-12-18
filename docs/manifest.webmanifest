@@ -1,7 +1,7 @@
 {
-  "name": "台股成交值排行",
-  "short_name": "成交值排行",
-  "description": "台股上市成交值前 200 大排行與歷史變動",
+  "name": "台股儀表板",
+  "short_name": "台股儀表板",
+  "description": "台股每日盤勢、選股、個股與策略的儀表板",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

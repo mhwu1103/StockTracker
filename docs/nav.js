@@ -1,5 +1,5 @@
 /*
- * 兩層導覽（群組 → 分頁），以及底部 tab bar 的收合行為。index.html 與 us.html 共用。
+ * 兩層導覽（群組 → 分頁）、全站的個股搜尋框，以及底部 tab bar 的收合行為。15 頁共用。
  *
  * ## 為什麼獨立成一支
  *
@@ -23,53 +23,70 @@ window.StockNav = (function () {
   /**
    * 導覽的兩層：群組 → 分頁。
    *
-   * 十幾個分頁擠在同一列，手機上一次只看得到六個，捲出去的那幾個等於不存在。
-   * 分組的軸是「這一頁回答什麼問題」，不是「資料從哪來」——使用者腦中的問題是
-   * 「誰在買」而不是「這份資料來自集保還是三大法人」。
+   * 分組的軸是「使用者這一步要做什麼」，照一個波段交易者每天的流程排：先看今天、看盤勢、
+   * 找標的、看單檔、照規則做，國際放最後。以前是依「資料種類」分（排行／技術／籌碼／資金…），
+   * 結果處置放在技術、營收放在環境，不點進去猜不到在哪。
    *
-   * 帶 href 的那一項是站外的獨立頁面（美股連動不吃日期與範圍那組狀態，所以它不在
-   * 這支 SPA 裡）；其餘都是 hash 路由。
+   * 每組最多 6 項，手機 390 寬一排放得下。選股是例外（9 項），所以再切成三小段：
+   * 電腦側欄用小標題隔開，手機分頁列換成「價量／籌碼／事件」三顆鈕、點了只展開那一段。
+   *
+   * 帶 href 的那一項是獨立的 html 頁（不吃日期與範圍那組狀態，所以不在 SPA 裡）；
+   * 其餘都是 hash 路由。sec 是選股那三小段的歸屬。
    */
   const NAV = [
-    { key: 'rank', label: '排行', views: [
-      { v: 'rank', label: '排行' }, { v: 'streak', label: '站穩' },
-      { v: 'moves', label: '異動' }, { v: 'entry', label: '後續' },
-      { v: 'period', label: '週月' },
-      { v: 'drawdown', label: '跌深', href: 'drawdown.html' }] },
-    { key: 'tech', label: '技術', views: [
-      { v: 'burst', label: '爆量' }, { v: 'ma', label: '均線' }, { v: 'macd', label: 'MACD' },
-      { v: 'rsi', label: 'RSI' }, { v: 'combo', label: '組合' },
-      { v: 'structure', label: '結構' },
-      { v: 'disposal', label: '處置', href: 'disposal.html' }] },
-    { key: 'chips', label: '籌碼', views: [
-      { v: 'holders', label: '大戶' }, { v: 'insti', label: '法人' },
-      { v: 'instirank', label: '買超' }, { v: 'instirun', label: '連買' },
-      { v: 'radar', label: '雷達' }] },
-    { key: 'money', label: '資金', views: [
-      { v: 'sector', label: '族群' }, { v: 'flow', label: '流向' }, { v: 'instiflow', label: '動向' },
+    { key: 'today', label: '今天', views: [
+      { v: 'today', label: '今天' }] },
+    { key: 'market', label: '盤勢', views: [
       { v: 'market', label: '大盤' },
-      { v: 'futures', label: '期貨', href: 'futures.html' }] },
-    { key: 'world', label: '環境', views: [
-      { v: 'quote', label: '報價' }, { v: 'us', label: '美股', href: 'us.html' },
+      { v: 'futures', label: '期貨籌碼', href: 'futures.html' },
+      { v: 'sector', label: '族群資金' },
+      { v: 'instiflow', label: '法人族群' },
+      { v: 'cycle', label: '景氣循環', href: 'cycle.html' }] },
+    { key: 'pick', label: '選股', views: [
+      { v: 'rank', label: '成交值排行', sec: '價量' },
+      { v: 'combo', label: '技術選股', sec: '價量' },
+      { v: 'structure', label: '突破回踩', sec: '價量' },
+      { v: 'drawdown', label: '跌深', href: 'drawdown.html', sec: '價量' },
+      { v: 'radar', label: '籌碼選股', sec: '籌碼' },
+      { v: 'instirank', label: '法人買賣超', sec: '籌碼' },
+      { v: 'holders', label: '集保大戶', sec: '籌碼' },
+      { v: 'rev', label: '營收與財報', href: 'rev.html', sec: '事件' },
+      { v: 'disposal', label: '處置股', href: 'disposal.html', sec: '事件' }] },
+    { key: 'stock', label: '個股', views: [
+      { v: 'stock', label: '查個股' }, { v: 'grid', label: '我的自選' }] },
+    // 策略不回答「市場上發生了什麼」，回答「照規則我今天該做什麼」。底下有相反的派別：
+    // 趨勢紀律（跌破均線就走）與價值紀律（跌下來、本益比回到自己的低檔就撿），擺在同一組，
+    // 是要人先決定一筆錢屬於哪一派再照那一派做。
+    //
+    // 「研究」暫時指向進榜後表現（#/entry）——那是目前唯一一份「研究結論」型的頁面，
+    // 之後有研究索引頁再換掉這一項的 v，群組與標籤不用動。
+    { key: 'strategy', label: '策略', views: [
+      { v: 'strategy', label: '三套策略', href: 'strategy.html' },
+      { v: 'rule', label: '趨勢紀律', href: 'rule.html' },
+      { v: 'value', label: '價值紀律', href: 'value.html' },
+      { v: 'gooaye', label: 'MK 規則', href: 'gooaye.html' },
+      { v: 'entry', label: '研究' }] },
+    { key: 'world', label: '國際', views: [
+      { v: 'cross', label: '四市題材', href: 'cross.html' },
+      { v: 'us', label: '美股', href: 'us.html' },
       { v: 'jp', label: '日股', href: 'jp.html' },
       { v: 'kr', label: '韓股', href: 'kr.html' },
-      { v: 'cross', label: '四市', href: 'cross.html' },
-      { v: 'cycle', label: '景氣', href: 'cycle.html' },
-      { v: 'rev', label: '營收', href: 'rev.html' },
-      { v: 'x', label: '觀點', href: 'x.html' }] },
-    { key: 'find', label: '查詢', views: [
-      { v: 'stock', label: '個股' }, { v: 'compare', label: '對照' }, { v: 'grid', label: '多圖' }] },
-    // 紀律不回答「市場上發生了什麼」，回答「照規則我今天該做什麼」—— 跟上面六組都不是
-    // 同一種問題，所以自成一組，而不是塞進技術或資金裡當第五個分頁。
-    //
-    // 底下是兩個相反的派別：「紀律」是趨勢派（跌破均線就走），「價值」是價值派（跌下來、
-    // 本益比回到自己的低檔就撿）。擺在同一組，是要人先決定一筆錢屬於哪一派再照那一派做。
-    { key: 'rule', label: '紀律', views: [
-      { v: 'rule', label: '紀律', href: 'rule.html' },
-      { v: 'value', label: '價值', href: 'value.html' },
-      { v: 'gooaye', label: 'MK', href: 'gooaye.html' },
-      { v: 'strategy', label: '策略', href: 'strategy.html' }] },
+      { v: 'quote', label: '上游報價' },
+      { v: 'x', label: '供應鏈觀點', href: 'x.html' }] },
   ];
+
+  /*
+   * 併進別頁的路由：它們的網址照舊打得開（書籤、分享連結都不壞），只是不在導覽上，
+   * 改由那一頁頂上的藥丸切過去。開著它們的時候，導覽要亮在合併後的那一項——
+   * 開 #/moves 卻什麼都沒亮，看起來像走丟了。
+   */
+  const ALIAS = {
+    moves: 'rank', streak: 'rank', period: 'rank', compare: 'rank',
+    insti: 'instirank', instirun: 'instirank',
+    flow: 'sector',
+    burst: 'combo', ma: 'combo', macd: 'combo', rsi: 'combo',
+  };
+  const navItemOf = (view) => ALIAS[view] || view;
 
   /*
    * 獨立頁面用 <body data-view="us"> 宣告「我不是 SPA，而且我停在這一頁」。
@@ -78,9 +95,14 @@ window.StockNav = (function () {
   const standalone = document.body.dataset.view || null;
   const base = standalone ? 'index.html' : '';
 
-  const NAV_KEY = 'stocktracker.nav';
+  // 群組改了分法，舊的 stocktracker.nav 裡的群組鍵對不上新的群組，直接換一個鍵最乾淨。
+  // 舊鍵不讀也不刪：留著無害，刪了反而萬一要退版就回不去。
+  const NAV_KEY = 'stocktracker.nav2';
 
-  /** 每個群組上次停在哪一個網址。存整串 hash，回到「查詢」時才會回到原本那一檔個股。 */
+  /**
+   * 每個群組上次停在哪一個網址。SPA 存整串 hash（回到「個股」時才會回到原本那一檔），
+   * 獨立頁存檔名（策略、國際兩組大多是獨立頁，不記的話每次都從第一項開始）。
+   */
   function loadNavLast() {
     try {
       const raw = JSON.parse(localStorage.getItem(NAV_KEY) || '{}');
@@ -92,15 +114,30 @@ window.StockNav = (function () {
 
   const navLast = loadNavLast();
 
-  const groupOf = (view) => NAV.find((g) => g.views.some((t) => t.v === view)) || NAV[0];
+  const groupOf = (view) => {
+    const item = navItemOf(view);
+    return NAV.find((g) => g.views.some((t) => t.v === item)) || NAV[0];
+  };
+
+  /** 記下來的值轉成這一頁可以用的網址：hash 要看自己在不在 SPA 裡決定要不要補 index.html */
+  const urlOf = (saved) => (saved.startsWith('#') ? base + saved : saved);
+
+  /** 選股的三小段，依 NAV 裡出現的順序 */
+  const secsOf = (group) => [...new Set(group.views.map((t) => t.sec).filter(Boolean))];
+
+  /** 手機上點了哪一段。沒點過、或換了一頁，就跟著目前所在的那一頁。 */
+  let openSec = null;
+  let paintedItem = null;
 
   /** 畫兩層導覽。在 render() 的最前面呼叫：載入中也要看得到自己在哪一頁。 */
   function paintNav(view) {
     const group = groupOf(view);
+    const item = navItemOf(view);
+    const here = group.views.find((t) => t.v === item);
 
-    // 只有 SPA 記得住「上次停在哪」。us.html 的網址不是 hash，記進去會讓群組鍵指到錯的地方。
-    if (!standalone) {
-      navLast[group.key] = location.hash || `#/${group.views[0].v}`;
+    const remembered = standalone ? (here && here.href) : (location.hash || `#/${here ? here.v : group.views[0].v}`);
+    if (remembered) {
+      navLast[group.key] = remembered;
       try {
         localStorage.setItem(NAV_KEY, JSON.stringify(navLast));
       } catch (err) {
@@ -111,9 +148,8 @@ window.StockNav = (function () {
     const tabs = document.querySelector('.tabs');
     if (tabs) {
       tabs.innerHTML = NAV.map((g) => {
-        // 整組只有獨立頁的（紀律）沒有 hash 可以記，直接連到那一頁
         const first = g.views[0];
-        const url = navLast[g.key] ? base + navLast[g.key] : first.href || `${base}#/${first.v}`;
+        const url = navLast[g.key] ? urlOf(navLast[g.key]) : first.href || `${base}#/${first.v}`;
         return `<a class="${g.key === group.key ? 'active' : ''}" href="${esc(url)}"`
           + `>${esc(g.label)}</a>`;
       }).join('');
@@ -121,21 +157,290 @@ window.StockNav = (function () {
 
     const subtabs = document.querySelector('.subtabs');
     if (!subtabs) return;
-    subtabs.innerHTML = group.views.map((t) => {
-      /*
-       * ↗ 的意思固定是「這個連結會離開你現在這一頁」。在 SPA 裡是帶 href 的那種
-       * 站外頁；在 us.html 上剛好相反——回排行榜的才是離開，美股那一項就是這一頁本身。
-       */
-      const leaves = standalone ? !t.href : !!t.href;
-      const url = t.href || `${base}#/${t.v}`;
-      return `<a class="${t.v === view ? 'active' : ''}" href="${esc(url)}">`
-        + `${esc(t.label)}${leaves ? ' ↗' : ''}</a>`;
-    }).join('');
+
+    // 只有一頁的群組（今天）不畫分頁列：一條只有一項、而且永遠是選中的分頁列沒有資訊量
+    if (group.views.length < 2) {
+      subtabs.innerHTML = '';
+      subtabs.removeAttribute('data-sec');
+      paintFade();
+      return;
+    }
+
+    /*
+     * 以前獨立頁的分頁列會把 SPA 那幾項標成 ↗、SPA 則把獨立頁標成 ↗，同一個符號在兩邊
+     * 意思剛好相反。使用者在意的是內容，不是那一頁是不是 SPA，所以 ↗ 全拿掉。
+     */
+    // is-off：手機上收起來的那兩段（電腦側欄全部攤開，CSS 不理這個 class）
+    const link = (t) => `<a class="${t.v === item ? 'active' : ''}${t.sec && t.sec !== openSec ? ' is-off' : ''}"`
+      + ` href="${esc(t.href || `${base}#/${t.v}`)}"${t.sec ? ` data-sec="${esc(t.sec)}"` : ''}>${esc(t.label)}</a>`;
+
+    const secs = secsOf(group);
+    const cur = (here && here.sec) || secs[0];
+    if (secs.length && (item !== paintedItem || !secs.includes(openSec))) openSec = cur;
+    paintedItem = item;
+    if (!secs.length) {
+      subtabs.innerHTML = group.views.map(link).join('');
+      subtabs.removeAttribute('data-sec');
+      paintFade();
+      return;
+    }
+
+    // 有小段的群組：每段前面一個小標題（電腦側欄用），外加一排段落鈕（手機用），
+    // 兩種都畫進去、由 CSS 依寬度決定露哪一種——同一份 DOM，不必聽 resize 重畫。
+    subtabs.innerHTML = `<span class="subtabs__secs" role="group" aria-label="${esc(group.label)}分段">${secs
+      .map((s) => `<button type="button" class="subtabs__sec${s === openSec ? ' is-open' : ''}${s === cur ? ' has-here' : ''}"`
+        + ` data-open-sec="${esc(s)}">${esc(s)}</button>`).join('')}</span>`
+      + secs.map((s) => `<span class="subtabs__head" data-sec="${esc(s)}">${esc(s)}</span>`
+        + group.views.filter((t) => t.sec === s).map(link).join('')).join('');
+    subtabs.dataset.sec = openSec;
+    paintFade();
+  }
+
+  /*
+   * ## 手機分頁列的「右邊還有」提示
+   *
+   * 分頁列放不下時是整排橫捲，但捲軸是藏起來的，擠出畫面的那幾項等於不存在（以前「環境」
+   * 群組的「觀點」就是這樣消失的）。放得下就什麼都不加；放不下且還沒捲到底，右緣淡出。
+   */
+  function paintFade() {
+    const el = document.querySelector('.subtabs');
+    if (!el) return;
+    revealActive(el);
+    const more = el.scrollWidth - el.clientWidth - el.scrollLeft > 2;
+    el.classList.toggle('has-more', more);
+  }
+
+  /*
+   * 選中的那一項要看得到：手機上它可能在右邊被擠出去（國際的「供應鏈觀點」），電腦側欄
+   * 在矮螢幕上可能在底下（選股九項加三個小標題）。只捲分頁列自己，不用 scrollIntoView——
+   * 那會連外層一起捲，桌面版的外殼是不准捲的。
+   */
+  function revealActive(el) {
+    const a = el.querySelector('a.active:not(.is-off)');
+    if (!a) return;
+    const r = a.getBoundingClientRect();
+    const c = el.getBoundingClientRect();
+    if (!r.width || !c.width) return;
+    if (r.right > c.right) el.scrollLeft += r.right - c.right + 24;
+    else if (r.left < c.left) el.scrollLeft -= c.left - r.left + 24;
+    if (r.bottom > c.bottom) el.scrollTop += r.bottom - c.bottom + 12;
+    else if (r.top < c.top) el.scrollTop -= c.top - r.top + 12;
+  }
+
+  {
+    const el = document.querySelector('.subtabs');
+    if (el) {
+      el.addEventListener('scroll', paintFade, { passive: true });
+      window.addEventListener('resize', paintFade);
+      // 段落鈕：只換展開哪一段，不換頁
+      el.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-open-sec]');
+        if (!btn) return;
+        openSec = btn.dataset.openSec;
+        el.dataset.sec = openSec;
+        el.querySelectorAll('[data-open-sec]').forEach((b) => b.classList.toggle('is-open', b === btn));
+        el.querySelectorAll('a[data-sec]').forEach((a) => a.classList.toggle('is-off', a.dataset.sec !== openSec));
+        el.scrollLeft = 0;
+        paintFade();
+      });
+    }
   }
 
   const viewFromHash = () => location.hash.replace(/^#\/?/, '').split('?')[0].split('/')[0] || 'rank';
 
   paintNav(standalone || viewFromHash());
+
+  /*
+   * ## 全站的個股搜尋
+   *
+   * 個股頁是全站的匯流點，但以前要先切到「查詢 → 個股」才搜得到。這裡在每一頁（含 14 支
+   * 獨立頁）都放一個框：電腦在側欄最上面，手機在頁首放一顆放大鏡，點了才展開。
+   *
+   * 名單是 data/industry.json 的 names（代號 → 簡稱，約 80 KB），**第一次聚焦才載入**——
+   * 多數人開頁不是為了搜尋，不該每一頁都先多抓這一份。
+   *
+   * 選中之後一律到 index.html#/stock/<代號>：在 SPA 裡只換 hash，在獨立頁就整頁跳過去。
+   */
+  const SEARCH_MAX = 8;
+  let names = null;       // [[代號, 名稱], ...]
+  let loading = null;
+
+  function loadNames() {
+    if (names) return Promise.resolve(names);
+    if (!loading) {
+      loading = fetch('data/industry.json')
+        .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
+        .then((d) => { names = Object.entries((d && d.names) || {}); return names; })
+        .catch(() => { loading = null; names = null; return []; });
+    }
+    return loading;
+  }
+
+  /** 代號完全相符 > 代號開頭 > 名稱開頭 > 名稱包含 > 代號包含 */
+  function match(q) {
+    const s = q.trim().toUpperCase();
+    if (!s || !names) return [];
+    const scored = [];
+    for (const [code, name] of names) {
+      const c = code.toUpperCase();
+      const n = String(name).toUpperCase();
+      let score = -1;
+      if (c === s) score = 0;
+      else if (c.startsWith(s)) score = 1;
+      else if (n.startsWith(s)) score = 2;
+      else if (n.includes(s)) score = 3;
+      else if (c.includes(s)) score = 4;
+      if (score >= 0) scored.push([score, code, name]);
+    }
+    scored.sort((a, b) => a[0] - b[0] || a[1].localeCompare(b[1]));
+    return scored.slice(0, SEARCH_MAX).map(([, code, name]) => ({ code, name }));
+  }
+
+  function goStock(code) {
+    const hash = `#/stock/${encodeURIComponent(code)}`;
+    if (standalone) location.href = `index.html${hash}`;
+    else location.hash = hash;
+  }
+
+  const SEARCH_ICON = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" '
+    + 'stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>';
+
+  const search = document.createElement('div');
+  search.className = 'nav-search';
+  search.setAttribute('role', 'search');
+  search.innerHTML = `<input type="search" class="nav-search__input" placeholder="搜個股：代號或名稱"
+      aria-label="搜尋個股" autocomplete="off" spellcheck="false" enterkeyhint="go"
+      role="combobox" aria-expanded="false" aria-controls="nav-search-list" aria-autocomplete="list">
+    <kbd class="nav-search__key" aria-hidden="true">/</kbd>
+    <button type="button" class="nav-search__close" aria-label="關閉搜尋">✕</button>
+    <ul class="nav-search__list" id="nav-search-list" role="listbox" hidden></ul>`;
+
+  const tabsEl = document.querySelector('.tabs');
+  if (tabsEl) tabsEl.parentNode.insertBefore(search, tabsEl);
+
+  const input = search.querySelector('input');
+  const list = search.querySelector('ul');
+  let hits = [];
+  let pick = -1;
+
+  function paintList() {
+    const q = input.value.trim();
+    if (!q) {
+      list.hidden = true;
+      input.setAttribute('aria-expanded', 'false');
+      return;
+    }
+    list.innerHTML = !names
+      ? '<li class="nav-search__note">名單載入中…</li>'
+      : hits.length
+        ? hits.map((h, i) => `<li role="option" id="nav-search-${i}" aria-selected="${i === pick}"`
+          + ` class="${i === pick ? 'is-pick' : ''}" data-code="${esc(h.code)}">`
+          + `<b>${esc(h.code)}</b> ${esc(h.name)}</li>`).join('')
+        : `<li class="nav-search__note">找不到「${esc(q)}」${/^[0-9A-Za-z]{4,6}$/.test(q) ? '，按 Enter 直接開這個代號' : ''}</li>`;
+    list.hidden = false;
+    input.setAttribute('aria-expanded', 'true');
+    if (pick >= 0) input.setAttribute('aria-activedescendant', `nav-search-${pick}`);
+    else input.removeAttribute('aria-activedescendant');
+  }
+
+  function refresh() {
+    hits = match(input.value);
+    pick = hits.length ? 0 : -1;
+    paintList();
+  }
+
+  function openSearch() {
+    search.classList.add('is-open');
+    input.focus();
+  }
+
+  function closeSearch() {
+    search.classList.remove('is-open');
+    list.hidden = true;
+    input.setAttribute('aria-expanded', 'false');
+  }
+
+  function choose(code) {
+    input.value = '';
+    hits = [];
+    closeSearch();
+    input.blur();
+    goStock(code);
+  }
+
+  input.addEventListener('focus', () => {
+    loadNames().then(() => { if (input.value.trim()) refresh(); });
+  });
+  input.addEventListener('input', () => {
+    if (names) refresh();
+    else { paintList(); loadNames().then(refresh); }
+  });
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      if (!hits.length) return;
+      e.preventDefault();
+      pick = (pick + (e.key === 'ArrowDown' ? 1 : -1) + hits.length) % hits.length;
+      paintList();
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      const q = input.value.trim();
+      if (!q) return;
+      const go = () => {
+        hits = match(q);
+        if (hits.length) choose(hits[Math.max(0, pick)].code);
+        // 名單外的代號（新上市、ETF）照樣讓它去，個股頁自己會說查不到
+        else if (/^[0-9A-Za-z]{4,6}$/.test(q)) choose(q.toUpperCase());
+      };
+      if (names) go();
+      else loadNames().then(go);
+    } else if (e.key === 'Escape') {
+      input.value = '';
+      closeSearch();
+      input.blur();
+    }
+  });
+  // mousedown 而不是 click：click 之前輸入框會先 blur，清單就先關掉了
+  list.addEventListener('mousedown', (e) => {
+    const li = e.target.closest('[data-code]');
+    if (!li) return;
+    e.preventDefault();
+    choose(li.dataset.code);
+  });
+  input.addEventListener('blur', () => {
+    // 延一拍：讓上面那個 mousedown 先處理完
+    setTimeout(() => {
+      if (document.activeElement === input) return;
+      list.hidden = true;
+      input.setAttribute('aria-expanded', 'false');
+      if (!input.value.trim()) search.classList.remove('is-open');
+    }, 150);
+  });
+  search.querySelector('.nav-search__close').addEventListener('click', () => {
+    input.value = '';
+    closeSearch();
+  });
+
+  // 手機與平板：頁首一顆放大鏡，點了才展開搜尋列（電腦版這顆由 CSS 藏起來）
+  const barTop = document.querySelector('.app-bar__top');
+  if (barTop) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'nav-search-btn';
+    btn.setAttribute('aria-label', '搜尋個股');
+    btn.title = '搜尋個股（/）';
+    btn.innerHTML = SEARCH_ICON;
+    btn.addEventListener('click', openSearch);
+    barTop.appendChild(btn);
+  }
+
+  // 鍵盤「/」聚焦搜尋；正在打字的時候（輸入框、選單、可編輯區）不搶
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey) return;
+    const t = e.target;
+    if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+    e.preventDefault();
+    openSearch();
+  });
 
   /*
    * ## 底部 tab bar 的自動收合：往下滑收起、往上滑出現
@@ -185,5 +490,5 @@ window.StockNav = (function () {
     window.addEventListener('hashchange', show);
   }
 
-  return { NAV, groupOf, paintNav };
+  return { NAV, ALIAS, groupOf, navItemOf, paintNav };
 })();
