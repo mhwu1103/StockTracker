@@ -398,13 +398,19 @@ jobs:
         with:
           path: docs
 
-      - id: deployment
+      # 有名稱，健康檢查的推播才不會只寫「deployment」。
+      - name: 發佈網站
+        id: deployment
         uses: actions/deploy-pages@v4
 
       # 沒設定 secret 時會自動略過，不會讓整個流程失敗。
       # 非交易日因為沒有當天的新資料，也不會重複推播。
+      # 推播讀的是這台 runner 上算好的 docs/data，不靠網站。發佈那步偶爾因為 GitHub 的 API
+      # 抓不到剛上傳的 artifact 而失敗（2026-12-16），那天的推播不該跟著被略過，所以是 !cancelled()；
+      # 沒有網站連結時訊息就不附連結。
       - name: 推播 Telegram
         id: s44
+        if: ${{ !cancelled() }}
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}

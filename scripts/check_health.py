@@ -50,27 +50,40 @@ FRESH = [
 ]
 
 
-def step_names() -> dict:
-    """daily.yml 裡 id → 步驟名稱。"""
-    out, name = {}, None
+def step_info() -> dict:
+    """daily.yml 裡 id → (步驟名稱, 有沒有設 continue-on-error)。一個「- 」開頭的區塊算一步。"""
+    out, cur = {}, None
+
+    def close():
+        if cur and cur.get("id"):
+            out[cur["id"]] = (cur.get("name") or cur["id"], cur.get("soft", False))
+
     for line in WORKFLOW.read_text(encoding="utf-8").splitlines():
-        m = re.match(r"\s*- name:\s*(.+)", line)
-        if m:
-            name = m.group(1).strip()
+        m = re.match(r"\s*- (\w[\w-]*):", line)
+        if m and m.group(1) in ("name", "id", "uses", "run", "if"):
+            close()
+            cur = {}
+        if cur is None:
             continue
+        m = re.match(r"\s*(?:- )?name:\s*(.+)", line)
+        if m and "name" not in cur:
+            cur["name"] = m.group(1).strip()
         m = re.match(r"\s*(?:- )?id:\s*(\S+)", line)
         if m:
-            out[m.group(1)] = name or m.group(1)
-            name = None
+            cur["id"] = m.group(1)
+        if re.match(r"\s*continue-on-error:\s*true", line):
+            cur["soft"] = True
+    close()
     return out
 
 
 def failed_steps(raw: str) -> list:
+    """[(名稱, 是否 continue-on-error)]"""
     if not raw:
         return []
     steps = json.loads(raw)
-    names = step_names()
-    return [names.get(k, k) for k, v in steps.items() if (v or {}).get("outcome") == "failure"]
+    info = step_info()
+    return [info.get(k, (k, False)) for k, v in steps.items() if (v or {}).get("outcome") == "failure"]
 
 
 def stale_pages() -> tuple:
@@ -100,10 +113,20 @@ def main() -> int:
         return 0
     lines = [f"<b>⚠️ 排程異常 · {ref or '?'}</b>"]
     if fails:
-        lines += ["", f"<b>失敗的步驟 · {len(fails)}</b>"] + [f"• {twse_escape(n)}" for n in fails]
+        lines += ["", f"<b>失敗的步驟 · {len(fails)}</b>"]
+        lines += [f"• {twse_escape(n)}" + ("" if soft else "（排程因此變紅）") for n, soft in fails]
     if stale:
         lines += ["", f"<b>沒跟上 {ref} 的資料 · {len(stale)}</b>"] + [f"• {twse_escape(s)}" for s in stale]
-    lines += ["", "<i>失敗的步驟設了「失敗也繼續」，排程本身是綠燈；細節看 Actions 的這一次執行。</i>"]
+    hard = [n for n, soft in fails if not soft]
+    if hard:
+        note = "排程是紅燈；細節看 Actions 的這一次執行。"
+        if "發佈網站" in hard:
+            note += "資料已經提交，網站停在上一版，下一次排程會一起發佈；急的話在 Actions 按 Re-run。"
+    elif fails:
+        note = "失敗的步驟設了「失敗也繼續」，排程本身是綠燈；細節看 Actions 的這一次執行。"
+    else:
+        note = "步驟都沒報錯，是資料沒更新；細節看 Actions 的這一次執行。"
+    lines += ["", f"<i>{note}</i>"]
     text = "\n".join(lines)
     print(text)
     token, chat = os.environ.get("TELEGRAM_BOT_TOKEN"), os.environ.get("TELEGRAM_CHAT_ID")
