@@ -42,6 +42,17 @@ const KLINE_IND_KEY = 'stocktracker.klineind';
 const IND_WARMUP = { macd: 60, kd: 20, rsi: 60, margin: 1 };
 const IND_COLORS = { a: '#f79009', b: '#2f6fed', c: '#7b61ff' };
 
+// 個股 K 線的週期。週 K 用 ISO 週（週一起算），月 K 用日曆月；一根的時間是那一段的第一個交易日。
+// 週／月 K 一律載入能載的全部（K 線檔約兩年），預設只顯示最近 KLINE_PERIOD_VIEW 根，往左拖可以看更早的
+const KLINE_PERIODS = [
+  { value: 'day', label: '日K' },
+  { value: 'week', label: '週K' },
+  { value: 'month', label: '月K' },
+];
+const KLINE_PERIOD_KEY = 'stocktracker.klineperiod';
+const KLINE_PERIOD_UNIT = { day: '日', week: '週', month: '月' };
+const KLINE_PERIOD_VIEW = { week: 52, month: 36 };
+
 // K 線要往前多抓幾個月當均線的暖身。60 日線約需三個月，湊不齊的那幾天就空著。
 const KLINE_LEAD_MONTHS = 3;
 
@@ -108,6 +119,7 @@ const state = {
   combo: { days: '3', vh: '', lots: '', bar: '', ma: '', stack: '', macd: '', zone: '', rsi: '', rsiv: '' },
   structK: 3,          // 「結構」分頁的樞紐敏感度：3 短波段、5 大波段
   klineInd: 'none',    // 個股 K 線底下的技術指標（KLINE_INDS），記在 localStorage
+  klinePeriod: 'day',  // 個股 K 線的週期（KLINE_PERIODS：日／週／月），記在 localStorage
   klineRedraw: null,   // 個股頁換指標時只重畫 K 線那一張
   structDir: 'any',    // 「結構」分頁的方向篩選：any 不限、up 向上、down 向下
   structPhase: 1,      // 「結構」分頁選中的階段（STRUCT_PHASES 的索引）
@@ -3068,6 +3080,46 @@ function fillCandles(rows) {
   });
 }
 
+/** 某一天屬於哪一段：週是那一週週一的日期（ISO 週，週一起算），月是 '2026-12'，日就是自己 */
+function klinePeriodKey(date, period) {
+  if (period === 'month') return date.slice(0, 7);
+  if (period !== 'week') return date;
+  const [y, m, d] = date.split('-').map(Number);
+  const t = new Date(Date.UTC(y, m - 1, d));
+  t.setUTCDate(t.getUTCDate() - ((t.getUTCDay() + 6) % 7));
+  return t.toISOString().slice(0, 10);
+}
+
+/**
+ * 日 K（fillCandles 之後的）併成週 K／月 K：開＝第一天開、高＝最高、低＝最低、收＝最後一天收、
+ * 量＝有量的那幾天加總（全部沒有量才是 null）。date 是那一段的第一個交易日（圖上的時間），
+ * end 是最後一個交易日、days 是那一段的每一天（說明列、融資券期末值要用）。
+ * 日 K 原樣回傳，只補上 end 與 days，後面的程式就不必分兩套。
+ */
+function aggregateKline(series, period) {
+  if (period === 'day') return series.map((r) => ({ ...r, end: r.date, days: [r.date] }));
+  const out = [];
+  let cur = null;
+  let key = null;
+  series.forEach((r) => {
+    const k = klinePeriodKey(r.date, period);
+    if (k !== key) {
+      key = k;
+      cur = { date: r.date, end: r.date, days: [r.date], o: r.o, h: r.h, l: r.l, c: r.c, v: r.v, bare: r.bare, key: k };
+      out.push(cur);
+      return;
+    }
+    cur.end = r.date;
+    cur.days.push(r.date);
+    cur.h = Math.max(cur.h, r.h);
+    cur.l = Math.min(cur.l, r.l);
+    cur.c = r.c;
+    if (r.v !== null) cur.v = (cur.v ?? 0) + r.v;
+    cur.bare = cur.bare && r.bare;    // 有一天有高低價，這一根的高低就有意義
+  });
+  return out;
+}
+
 /**
  * 日 K 線用 TradingView 的 Lightweight Charts（Apache 2.0）畫：真的 K 線、可以拖曳與滾輪縮放、
  * 十字線。其他圖表還是 Chart.js，所以兩套各自按需載入。
@@ -3143,6 +3195,31 @@ function klineIndicator(type, series, factors = {}) {
   return out;
 }
 
+/**
+ * 週／月 K 的指標輸入：klineIndicator 用 factors[那一根的日期] 查，這裡把逐日的換成逐根的。
+ *   rsi     除權息因子：落在（上一根最後一天, 這一根最後一天］的都相乘，收盤對收盤的漲跌才扣得乾淨
+ *   margin  融資券：這一根裡最後一個有資料的那天（期末餘額）
+ */
+function aggFactors(type, bars, factors = {}) {
+  const out = {};
+  if (type === 'margin') {
+    bars.forEach((b) => {
+      for (let i = b.days.length - 1; i >= 0; i -= 1) {
+        if (factors[b.days[i]]) { out[b.date] = factors[b.days[i]]; break; }
+      }
+    });
+    return out;
+  }
+  const ends = bars.map((b) => b.end);
+  Object.entries(factors).forEach(([date, f]) => {
+    let lo = 0;
+    let hi = ends.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (ends[mid] < date) lo = mid + 1; else hi = mid; }
+    if (lo < bars.length) out[bars[lo].date] = (out[bars[lo].date] || 1) * f;
+  });
+  return out;
+}
+
 /** 套件回傳的時間可能是 '2026-10-22'、{ year, month, day } 或 UNIX 秒，一律轉回 '2026-10-22' */
 function klineDate(t) {
   if (typeof t === 'string') return t;
@@ -3159,18 +3236,24 @@ function klineTheme() {
 }
 
 /**
- * 日 K 線。`box` 是放圖的 div；`extras` 是疊在圖上的東西：
+ * K 線（日／週／月）。`box` 是放圖的 div；`extras` 是疊在圖上的東西：
  *   { kind: 'level', price, label, color }   一條水平虛線（法人均價、被突破的前高）
  *   { kind: 'marks', items: [{ date, high }] }  結構頁的樞紐高／低點
  *   { kind: 'events', items, periods }         個股頁的除權息／處置／策略買賣（loadStockEvents）
  *   { kind: 'insti', rows }                    個股頁：下面多一格三大法人買賣超合計（億）
  *   { kind: 'ind', type, factors }             個股頁：再下面一格技術指標（KLINE_INDS；none 就不加）
  * 均線用完整序列（含 offset 之前那段暖身）算，畫的時候切掉暖身段。
+ *
+ * period 是 'week'／'month' 時 series 是 aggregateKline 併好的週／月 K：均線變成 N 週／N 月、
+ * 事件對到所屬的那一根、法人逐日加總成一根、指標用併好的 K 算（暖身以「根」計，湊不滿就不畫）。
  */
-function drawCandles(LWC, box, series, offset = 0, extras = []) {
+function drawCandles(LWC, box, series, offset = 0, extras = [], period = 'day') {
+  const agg = period !== 'day';
+  const unit = KLINE_PERIOD_UNIT[period];
   const warmed = series.map((r) => r.c);
   const mas = KLINE_MAS.map((ma) => movingAverage(warmed, ma.win).slice(offset));
   const candles = series.slice(offset);
+  const endOf = (r) => r.end ?? r.date;
   const theme = klineTheme();
   const hasVol = candles.some((r) => r.v !== null);   // 底部要讓給成交量
 
@@ -3189,7 +3272,10 @@ function drawCandles(LWC, box, series, offset = 0, extras = []) {
     handleScroll: { vertTouchDrag: false },
     // 十字線底下的日期：預設是「22 10月 '26」，改成跟全站一樣的 2026-10-22
     // 價格最多兩位小數、尾巴的 0 不寫：2,125、186.5、32.45；法人那格的 50.00 也就成了 50
-    localization: { locale: 'zh-TW', timeFormatter: klineDate,
+    // 週／月 K 在十字線底下標出是哪一週、哪個月：2026-12-15 週、2026-12 月
+    localization: { locale: 'zh-TW',
+      timeFormatter: (t) => (period === 'week' ? `${klineDate(t)} 週`
+        : period === 'month' ? `${klineDate(t).slice(0, 7)} 月` : klineDate(t)),
       priceFormatter: (p) => p.toLocaleString('en-US', { maximumFractionDigits: 2 }) },
   });
 
@@ -3222,13 +3308,25 @@ function drawCandles(LWC, box, series, offset = 0, extras = []) {
     return line;
   });
 
-  // 事件的日期不一定是交易日（處置起日是日曆日、除權息那天可能停牌），對到當天或之後的第一根 K
+  // 事件的日期不一定是交易日（處置起日是日曆日、除權息那天可能停牌）。
+  // 日 K 對到當天或之後的第一根；週／月 K 對到「所屬的那一根」：先找同一週／同一月，
+  // 那一段剛好沒有那天（例如週一放假、事件日是週一）就退回「time ≤ 事件日的最後一根」。
+  // 比第一根還早的事件不畫（暖身那段載進來的）。
   const dates = candles.map((r) => r.date);
-  const snap = (date) => {
+  const firstAtLeast = (arr, date) => {
     let lo = 0;
-    let hi = dates.length;
-    while (lo < hi) { const mid = (lo + hi) >> 1; if (dates[mid] < date) lo = mid + 1; else hi = mid; }
-    return dates[lo];
+    let hi = arr.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (arr[mid] < date) lo = mid + 1; else hi = mid; }
+    return lo;
+  };
+  const byKey = agg ? new Map(candles.map((r) => [klinePeriodKey(r.date, period), r.date])) : null;
+  const snap = (date) => {
+    if (!candles.length || date < dates[0]) return undefined;
+    if (!agg) return dates[firstAtLeast(dates, date)];
+    const hit = byKey.get(klinePeriodKey(date, period));
+    if (hit) return hit;
+    const j = firstAtLeast(dates, date);
+    return dates[j < dates.length && dates[j] === date ? j : j - 1];
   };
   const markers = [];
   const notes = new Map();        // K 線日期 → 說明列要多列的事件
@@ -3256,7 +3354,14 @@ function drawCandles(LWC, box, series, offset = 0, extras = []) {
       });
       periods.push(...x.periods);
     } else if (x.kind === 'insti') {
-      instiByDate = new Map(x.rows.map((r) => [r.date, r]));
+      // 週／月 K：同一根裡的每一天加總（三邊分開加，說明列還要拆）
+      instiByDate = new Map();
+      x.rows.forEach((r) => {
+        const time = agg ? snap(r.date) : r.date;
+        if (!time) return;
+        const had = instiByDate.get(time);
+        instiByDate.set(time, had ? { ...had, fo: had.fo + r.fo, tr: had.tr + r.tr, de: had.de + r.de } : r);
+      });
       const bars = chart.addSeries(LWC.HistogramSeries, {
         priceLineVisible: false, lastValueVisible: false, priceFormat: { type: 'price', precision: 2, minMove: 0.01 },
       }, 1);
@@ -3275,9 +3380,9 @@ function drawCandles(LWC, box, series, offset = 0, extras = []) {
   let ind = null;               // { type, v: { a, b, c } }，說明列要用
   const indX = extras.find((x) => x.kind === 'ind' && x.type !== 'none');
   if (indX) {
-    const full = klineIndicator(indX.type, series, indX.factors);
+    const full = klineIndicator(indX.type, series, agg ? aggFactors(indX.type, series, indX.factors) : indX.factors);
     const v = { a: full.a.slice(offset), b: full.b.slice(offset), c: full.c.slice(offset) };
-    ind = { type: indX.type, v };
+    ind = { type: indX.type, v, empty: indX.type !== 'margin' && v.a.every((x) => x === null) };
     const pane = chart.panes().length;
     const pts = (arr) => candles.flatMap((r, j) => (arr[j] === null ? [] : [{ time: r.date, value: arr[j] }]));
     const line = (arr, color, scale) => chart.addSeries(LWC.LineSeries, {
@@ -3332,7 +3437,7 @@ function drawCandles(LWC, box, series, offset = 0, extras = []) {
     const chg = prev ? ((r.c - prev) / prev) * 100 : null;
     const cls = chg === null ? '' : trend(chg);
     const mav = KLINE_MAS.map((ma, i) => (mas[i][j] === null ? ''
-      : `<span style="color:${ma.color}">MA${ma.win} ${num(mas[i][j], 2)}</span>`)).join('');
+      : `<span style="color:${ma.color}">${agg ? `${ma.win}${period === 'month' ? '個月' : '週'}` : `MA${ma.win}`} ${num(mas[i][j], 2)}</span>`)).join('');
     let insti = '';
     if (instiByDate) {
       const v = instiByDate.get(r.date);
@@ -3358,14 +3463,19 @@ function drawCandles(LWC, box, series, offset = 0, extras = []) {
             + (c[k] === null ? '' : span(IND_COLORS.c, `借券賣出 ${lots(c[k])}`));
         },
       }[ind.type]();
-      return `<div class="kline-legend__ma">${body}</div>`;
+      // 週／月 K 根數少，MACD、RSI 要 60 根才開始畫，月 K 兩年根本湊不滿——講出來，免得以為壞了
+      const empty = ind.empty ? `<span>${unit} K 只有 ${series.length} 根，要 ${IND_WARMUP[ind.type]} 根才開始畫</span>` : '';
+      return `<div class="kline-legend__ma">${empty || body}</div>`;
     };
+    // 處置期間跟這一根有重疊就標（週／月 K 一根涵蓋好幾天）；這一根已經列了處置開始的就不重複
     const events = [
-      ...periods.filter((p) => p.from <= r.date && r.date <= p.to && !(notes.get(r.date) || []).some((e) => e.kind === 'disp'))
+      ...periods.filter((p) => p.from <= endOf(r) && r.date <= p.to && !(notes.get(r.date) || []).some((e) => e.kind === 'disp'))
         .map((p) => p.label),
       ...(notes.get(r.date) || []).map((e) => e.label),
     ];
-    legend.innerHTML = `<div><b>${esc(r.date)}</b>
+    const when = period === 'week' ? `${r.date} 週` : period === 'month' ? `${r.date.slice(0, 7)} 月` : r.date;
+    const spanText = agg ? `<span class="kline-legend__sub">${r.date.slice(5)}～${endOf(r).slice(5)}，${r.days.length} 天</span>` : '';
+    legend.innerHTML = `<div><b>${esc(when)}</b>${spanText}
         開 ${num(r.o, 2)}　${r.bare ? '' : `高 ${num(r.h, 2)}　低 ${num(r.l, 2)}　`}收 <b class="${cls}">${num(r.c, 2)}</b>
         ${chg === null ? '' : `<em class="${cls}">${chg > 0 ? '+' : ''}${chg.toFixed(2)}%</em>`}
         ${r.v === null ? '' : `<span class="kline-legend__sub">量 ${num(r.v, 0)} 張</span>`}</div>
@@ -3826,9 +3936,10 @@ async function renderStock(view, code) {
       </p>
     </section>` : ''}
     <section class="card">
-      <h2>日 K 線 <small>${drawn ? `近 ${drawn} 個交易日` : '無資料'}</small></h2>
+      <h2>K 線 <small id="kline-sub">${drawn ? `近 ${drawn} 個交易日` : '無資料'}</small></h2>
       ${drawn
-        ? `${pills('klineind', KLINE_INDS, state.klineInd)}
+        ? `<div class="kline-pills">${pills('klineperiod', KLINE_PERIODS, state.klinePeriod)}
+           ${pills('klineind', KLINE_INDS, state.klineInd)}</div>
            <div class="chart-box tall kline kline--panes" id="c-kline"></div>
            <p class="note">紅漲綠跌，實體是開盤到收盤、影線是當日最高最低。
            三條均線由這張圖自己的收盤價現算，湊不滿天數的那幾天就不畫。
@@ -3841,6 +3952,11 @@ async function renderStock(view, code) {
            跟「MACD」「RSI」兩個選股分頁同一套算法；KD 是 9／3／3。都要累積夠天數才開始畫。
            融資券那一格：融資餘額看右邊的刻度，融券與借券賣出差了一兩個量級，只畫形狀，數字看左上角；
            資料只有最近兩年，借券賣出 2024-10 起才有。
+           週K／月K：一週（週一到週五）或一個月併成一根，開＝第一天開盤、收＝最後一天收盤、高低取期間極值、
+           量與法人都是期間加總，融資券是期末餘額。週／月 K 不受上面的期間選單影響，一律載入能載的全部
+           （K 線資料${klineStart ? `自 ${klineStart} 起` : '約兩年'}），先顯示最近 ${KLINE_PERIOD_VIEW.week} 週或
+           ${KLINE_PERIOD_VIEW.month} 個月，往左拖可以看更早的。均線變成 5／20／60 週或 5／20／60 個月，
+           指標的暖身也是以「根」計——月 K 只有二十幾根，MACD 與 RSI 湊不滿 60 根就不畫。
            價格沒有還原權值，除權息當天的跳空是真的跳空，不是資料錯。</p>
            ${avgPrice === null ? '' : `<p class="note">那條虛線是<b>${esc(avgLabel)}</b>
            ${num(avgPrice, 2)}：${avgDaysText}外資
@@ -3894,22 +4010,52 @@ async function renderStock(view, code) {
         loadStockEvents(code, series[klineFrom].date, series[series.length - 1].date, series[0].date)]);
       const box = $('#c-kline');
       let handle = null;
-      // 換指標只重畫這一張，拖曳縮放到哪裡就留在哪裡
+      let drawnPeriod = null;
+      // 週／月 K 要的是能載的全部（月檔有快取，切回來不會重抓），第一次切過去才載
+      let whole = null;
+      const loadWhole = async () => {
+        if (!whole) {
+          const rows = fillCandles(await loadKlineAuto(code, market, '0000-01', state.date.slice(0, 7)))
+            .filter((r) => r.date <= state.date);
+          const ev = rows.length
+            ? await loadStockEvents(code, rows[0].date, rows[rows.length - 1].date) : events;
+          whole = { rows, events: ev };
+        }
+        return whole;
+      };
+      // 換指標、換週期都只重畫這一張；換指標時拖曳縮放到哪裡就留在哪裡，換週期就回到預設的最近一段
       state.klineRedraw = async () => {
-        const factors = state.klineInd === 'margin' ? await loadMarginStock(code) : events.factors;
-        const range = handle && handle.chart.timeScale().getVisibleLogicalRange();
+        const period = state.klinePeriod;
+        const agg = period !== 'day';
+        const src = agg ? await loadWhole() : { rows: series, events };
+        const bars = agg ? aggregateKline(src.rows, period) : series;
+        const margin = state.klineInd === 'margin' ? await loadMarginStock(code) : null;
+        if (state.klinePeriod !== period) return;      // 載入期間又被切走了，交給後面那次畫
+        const range = handle && drawnPeriod === period && handle.chart.timeScale().getVisibleLogicalRange();
         if (handle) {
           handle.destroy();
           state.charts = state.charts.filter((c) => c !== handle);
         }
         box.classList.toggle('kline--ind', state.klineInd !== 'none');
-        handle = drawCandles(LWC, box, series, klineFrom, [
+        handle = drawCandles(LWC, box, bars, agg ? 0 : klineFrom, [
           ...(avgPrice === null ? [] : [{ kind: 'level', price: avgPrice, label: avgLabel, color: INSTI_COLORS.fo }]),
-          { kind: 'events', ...events },
-          ...(insti.length ? [{ kind: 'insti', rows: insti }] : []),
-          { kind: 'ind', type: state.klineInd, factors },
-        ]);
+          { kind: 'events', ...src.events },
+          // 週／月 K 畫全部，法人也給全部（日 K 只給期間選單那一段）
+          ...(insti.length || (agg && instiAll.length) ? [{ kind: 'insti', rows: agg ? instiAll : insti }] : []),
+          { kind: 'ind', type: state.klineInd, factors: margin || src.events.factors },
+        ], period);
+        drawnPeriod = period;
+        const sub = $('#kline-sub');
+        if (sub) {
+          sub.textContent = agg
+            ? `${KLINE_PERIOD_UNIT[period]} K · 共 ${bars.length} 根（${bars[0].date} 起）`
+            : `日 K · 近 ${drawn} 個交易日`;
+        }
+        const shown = KLINE_PERIOD_VIEW[period];
         if (range) handle.chart.timeScale().setVisibleLogicalRange(range);
+        else if (shown && bars.length > shown) {
+          handle.chart.timeScale().setVisibleLogicalRange({ from: bars.length - shown - 0.5, to: bars.length + 2.5 });
+        }
       };
       await state.klineRedraw();
     }
@@ -8738,6 +8884,17 @@ function bindGlobalControls() {
   $('#view').addEventListener('click', (e) => {
     const pill = e.target.closest('.pill');
     if (!pill) return;
+    if (pill.dataset.klineperiod) {
+      state.klinePeriod = pill.dataset.klineperiod;
+      try {
+        localStorage.setItem(KLINE_PERIOD_KEY, state.klinePeriod);
+      } catch (err) {
+        /* 記不住就算了，下次回到日 K */
+      }
+      pill.parentElement.querySelectorAll('.pill').forEach((b) => b.classList.toggle('active', b === pill));
+      if (state.klineRedraw) state.klineRedraw();
+      return;
+    }
     if (pill.dataset.klineind) {
       state.klineInd = pill.dataset.klineind;
       try {
@@ -9028,6 +9185,8 @@ async function start() {
     if (STRUCT_KS.some((o) => o.value === structK)) state.structK = structK;
     const klineInd = localStorage.getItem(KLINE_IND_KEY);
     if (KLINE_INDS.some((o) => o.value === klineInd)) state.klineInd = klineInd;
+    const klinePeriod = localStorage.getItem(KLINE_PERIOD_KEY);
+    if (KLINE_PERIODS.some((o) => o.value === klinePeriod)) state.klinePeriod = klinePeriod;
   } catch (err) {
     /* 讀不到就用預設的「全部」與「官方產業」 */
   }

@@ -1235,6 +1235,8 @@ select, input, button {
 .kline-legend__ma span { margin-right: 8px; }
 .kline-legend__sub { margin-left: 6px; }
 .kline-legend__event { color: var(--text); }
+/* 日／週／月 與 指標兩排按鈕並排，窄螢幕自己換行 */
+.kline-pills { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-bottom: 8px; }
 /* 個股頁的 K 線下面多一格法人，整張要高一點才不會把 K 線壓扁 */
 .chart-box.tall.kline--panes { height: 400px; }
 @media (min-width: 720px) { .chart-box.tall.kline--panes { height: 520px; } }
