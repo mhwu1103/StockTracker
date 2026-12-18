@@ -46,6 +46,17 @@
      日股與美股共用同一個顏色是刻意的：那一格要分辨的是「這一列是對照的那一邊還是
      台股」，不是哪一國——兩頁不會同時出現，各給一個顏色只是多一個要記的東西。 */
   --side: #b8443c;
+  /* 價值頁產業大類（類別色，固定順序，跟著產業走）與警示（狀態色，深淺模式同一組） */
+  --ind-semi: #257de0;
+  --ind-elec: #6a4ce2;
+  --ind-fin: #00b894;
+  --ind-bio: #008a17;
+  --ind-mat: #f2a600;
+  --ind-con: #ee7fac;
+  --ind-ind: #f47230;
+  --ind-other: #8a929c;
+  --flag-peak: #dc3c3d;
+  --flag-fall: #f18a59;
   --tw: #2f6fed;
 }
 
@@ -78,6 +89,14 @@
   --star1: #f0a640;
 
   --side: #e08b80;
+  --ind-semi: #338ced;
+  --ind-elec: #9887ef;
+  --ind-fin: #00a888;
+  --ind-bio: #0aac23;
+  --ind-mat: #d28e05;
+  --ind-con: #e24d8b;
+  --ind-ind: #e76624;
+  --ind-other: #6b7480;
   --tw: #6f9dff;
 }
 
@@ -3138,3 +3157,45 @@ button.ustag {
 .val-pe-months .pill:disabled { opacity: 0.35; cursor: default; }
 .val-pe-asof { margin: 2px 0 10px 54px; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
 @media (min-width: 720px) { .val-pe-months { grid-template-columns: repeat(12, 1fr); } }
+
+/* 產業標籤：色點＋淡底，字維持內文色（顏色只是輔助，名稱照寫） */
+.ind-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 6px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--ind) 14%, transparent);
+  color: var(--text);
+  white-space: nowrap;
+}
+.ind-tag::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--ind); flex: 0 0 auto; }
+.ind--semi { --ind: var(--ind-semi); }
+.ind--elec { --ind: var(--ind-elec); }
+.ind--fin { --ind: var(--ind-fin); }
+.ind--bio { --ind: var(--ind-bio); }
+.ind--mat { --ind: var(--ind-mat); }
+.ind--con { --ind: var(--ind-con); }
+.ind--ind { --ind: var(--ind-ind); }
+.ind--other { --ind: var(--ind-other); }
+.ind-legend { display: flex; flex-wrap: wrap; gap: 6px; font-size: 12px; }
+
+/* 獲利高峰／崩落：狀態色的實心標籤，一定帶 ⚠ 與文字 */
+.val-flag {
+  display: inline-block;
+  padding: 0 6px;
+  border-radius: 4px;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.val-flag--peak { background: var(--flag-peak); color: #fff; }
+.val-flag--fall { background: var(--flag-fall); color: #14181d; }
+
+/* 本益比分頁的「標示怎麼看」 */
+.val-defs { margin: 4px 0 10px; font-size: 13px; }
+.val-defs > summary { cursor: pointer; color: var(--accent); padding: 4px 0; }
+.val-defs dl { margin: 6px 0 0; }
+.val-defs dt { font-weight: 700; margin-top: 10px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.val-defs dd { margin: 4px 0 0; color: var(--muted); line-height: 1.6; }
+.val-defs dd b { color: var(--text); }

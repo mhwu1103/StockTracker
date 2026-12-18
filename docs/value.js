@@ -74,7 +74,24 @@ const PE_FLAGS = [
   { value: 'flag', label: '只看警示' },
 ];
 
-const PE_PAGE = 100;          // 一次畫幾列；全市場一千多列一次畫完，手機會卡
+const PE_PAGE = 100;
+
+/*
+ * 產業顏色：三十幾個產業各給一色會分不出來，所以併成七大類＋其他，每類一個固定的顏色
+ * （跟著產業走，不跟名次走；篩選後留下來的不會換色）。顏色只是輔助，產業名稱一定照寫。
+ */
+const IND_FAMILIES = [
+  { key: 'semi', label: '半導體', inds: ['半導體業'] },
+  { key: 'elec', label: '電子', inds: ['電子零組件業', '電腦及週邊設備業', '光電業', '通信網路業', '電子通路業', '資訊服務業', '其他電子業', '數位雲端'] },
+  { key: 'fin', label: '金融', inds: ['金融保險'] },
+  { key: 'bio', label: '生技、綠能、農業', inds: ['生技醫療業', '綠能環保', '農業科技業'] },
+  { key: 'mat', label: '原物料傳產', inds: ['水泥工業', '塑膠工業', '化學工業', '鋼鐵工業', '橡膠工業', '玻璃陶瓷', '造紙工業', '紡織纖維', '油電燃氣業'] },
+  { key: 'con', label: '消費與服務', inds: ['食品工業', '貿易百貨', '觀光餐旅', '居家生活', '運動休閒', '文化創意業'] },
+  { key: 'ind', label: '機電、營建、運輸', inds: ['電機機械', '電器電纜', '汽車工業', '建材營造', '航運業'] },
+  { key: 'other', label: '其他', inds: [] },
+];
+const IND_FAMILY = Object.fromEntries(IND_FAMILIES.flatMap((f) => f.inds.map((i) => [i, f.key])));
+const indTag = (ind) => (ind ? `<span class="ind-tag ind--${IND_FAMILY[ind] || 'other'}">${esc(ind)}</span>` : '');          // 一次畫幾列；全市場一千多列一次畫完，手機會卡
 
 const TAG = {
   vol: '量增',
@@ -475,8 +492,8 @@ function peView(d) {
     const f = flagOf(ratio);
     if (!flagOn || !f) return '';
     return f === 'peak'
-      ? `<span class="price val-trap">獲利高峰：近 ${yrs} 年平均的 ${fmt(ratio, 1)} 倍</span>`
-      : `<span class="price val-trap">獲利崩落：只有近 ${yrs} 年平均的 ${fmt(ratio, 1)} 倍</span>`;
+      ? `<span class="price"><span class="val-flag val-flag--peak">⚠ 獲利高峰</span> 近 ${yrs} 年平均的 ${fmt(ratio, 1)} 倍</span>`
+      : `<span class="price"><span class="val-flag val-flag--fall">⚠ 獲利崩落</span> 近 ${yrs} 年平均的 ${fmt(ratio, 1)} 倍</span>`;
   };
 
   const line = ([code, name, mk, pe, yld, pb, ind, ratio], i) => {
@@ -486,7 +503,7 @@ function peView(d) {
       <span class="rank"><span class="no sm">${i + 1}</span></span>
       <span class="ident">
         <span class="name">${esc(name || code)}</span>
-        <span class="code">${esc(code)} · ${mk === 't' ? '上市' : '上櫃'}${ind ? ` · ${esc(ind)}` : ''}</span>
+        <span class="code">${esc(code)} · ${mk === 't' ? '上市' : '上櫃'} ${indTag(ind)}</span>
       </span>
       <span class="figures">
         <span class="value">${fmt(pe, 1)} 倍 ${!month && s ? lvChip(s.peLv) : ''}</span>
@@ -510,10 +527,27 @@ function peView(d) {
       <p class="lede">全市場有本益比的個股，照<b>近四季</b>本益比直接排，虧損的不列。
       這是絕對數字，不同產業不能直接比——金融、營建、航運的本益比本來就低；排在最前面的個位數，常是賣地、處分投資這類一次性獲利撐出來的，點進去看營收與 EPS 再說。要看一檔跟它自己的歷史比貴不貴，用「估值」分頁。
       有色塊的是題材股或金融股，顯示它今天在自己歷史區間的位階。</p>
-      <p class="note"><b>獲利高峰</b>：現在的近四季 EPS 是近 ${yrs} 年平均的 ${r.epsPeak} 倍以上；<b>獲利崩落</b>：不到 ${r.epsFall} 倍。
-      回測（2021-12 起、含息）裡，本益比低兩成但獲利在高峰的，之後一年只有三到四成贏全市場中位數，兩段都輸——
-      記憶體、航運高峰期的低本益比就是這種。崩落的反過來，以前很會賺、現在不賺，用平均獲利算看起來便宜，一樣輸。
-      本益比高的成長股也可能被標高峰，那只是說獲利成長很快，回測沒有測這一種。虧損的月份當成 0，所以平均偏高、倍數偏低。</p>
+      <details class="val-defs">
+        <summary>標示怎麼看</summary>
+        <dl>
+          <dt>位階色塊 ${lvChip('cheap')} ${lvChip('below')} ${lvChip('above')} ${lvChip('pricey')}</dt>
+          <dd>只有題材股與金融股有。拿<b>它自己</b>的本益比比：近 ${r.bandYears} 年每 12 個月各取最低、平均、最高，
+            再各自平均成三道門檻（虧損與超過 ${r.peMax} 倍的月份不算，至少要 ${r.minYears} 年）。
+            現在 ≤ 平均最低是<b>便宜</b>、≤ 平均是<b>相對便宜</b>、< 平均最高是<b>偏貴</b>、再往上是<b>昂貴</b>。</dd>
+          <dd>回測（2021-12 起、還原含息、跟全市場中位數比）：<b>相對便宜</b>一年後約 55% 贏、多 2～3%，前後兩段都一樣；
+            <b>便宜</b>反而只有五成左右——最便宜那一格常是獲利在高峰的循環股：它過去本益比高是因為那時獲利低，
+            獲利一衝上來本益比就跌破區間下緣。便宜裡的高峰股一年後只有 37～41% 贏。
+            <b>同一列同時出現「便宜」與「獲利高峰」，以警示為準。</b></dd>
+          <dt><span class="val-flag val-flag--peak">⚠ 獲利高峰</span> <span class="val-flag val-flag--fall">⚠ 獲利崩落</span></dt>
+          <dd>現在的近四季 EPS 跟近 ${yrs} 年（每月底的近四季 EPS）平均比：${r.epsPeak} 倍以上是高峰，不到 ${r.epsFall} 倍是崩落。
+            回測裡本益比低兩成但獲利在高峰的，一年後只有三到四成贏，兩段都輸——記憶體、航運高峰期的低本益比就是這種。
+            崩落的反過來，以前很會賺、現在不賺，用平均獲利算看起來便宜，一樣輸。
+            本益比高的成長股也可能被標高峰，那只是獲利成長很快，回測沒有測這一種。虧損的月份當成 0，所以倍數偏低。
+            時間軸切到過去的月份時不標。</dd>
+          <dt>產業顏色</dt>
+          <dd class="ind-legend">${IND_FAMILIES.map((f) => `<span class="ind-tag ind--${f.key}">${esc(f.label)}</span>`).join(' ')}</dd>
+        </dl>
+      </details>
       <div class="cond"><b>時間</b><div class="pills">
         <button class="pill ${month ? '' : 'active'}" data-peyear="now">最新</button>
         ${years.map((y) => `<button class="pill ${month && month.startsWith(y) ? 'active' : ''}" data-peyear="${y}">${y}</button>`).join('')}
