@@ -30,36 +30,10 @@
 
 const DATA = 'data';
 
-// rule.json 每一檔的欄位順序，必須與 scripts/build_rule.py 的 FIELDS 一致
-const FIELDS = ['name', 'close', 'chg', 'ma10', 'ma20', 'ma60', 'ma240',
-  's10', 's20', 's60', 'bull', 'fo'];
+// rule.json 的欄位順序、溫控四個水位、四個門派與單檔判定都在 lib/judge.js（個股頁也用同一份）
+const { FIELDS, LEVELS, SCHOOLS, maAt } = StockJudge.trend;
 const [S_NAME, S_CLOSE, S_CHG, S_MA10, S_MA20, S_MA60, S_MA240,
   S_S10, S_S20, S_S60, S_BULL, S_FO] = FIELDS.map((_, i) => i);
-
-/*
- * 大盤溫控的四個水位。依據是加權指數收在哪一條線下面，取最嚴重的那一條：
- * 破季線但還在月線上（很少見）也算破季線。
- */
-const LEVELS = [
-  { title: '全數站上', act: '沒有降溫：照各門派自己的規則操作', cash: 0, tone: 'ok' },
-  { title: '跌破 10 日線', act: '資金降溫：現金至少保留 3 成', cash: 30, tone: 'warn' },
-  { title: '跌破月線', act: '防禦升級：現金至少保留 5 成', cash: 50, tone: 'warn' },
-  { title: '跌破季線', act: '終極防禦：只留超長線 ETF 與超長線股票，其餘清空', cash: null, tone: 'stop' },
-];
-
-/*
- * 四個門派（操作矩陣）。極短線／當沖不在這裡——手冊說絕對不要碰，所以也不讓人選。
- */
-const SCHOOLS = {
-  short: { label: '短線', sub: '動能', target: '轉強族群', hold: '數日～數週',
-    entry: '突破 10 日線', exit: '跌破 10 日線', demon: '漲停不嗨、跌停不慌' },
-  mid: { label: '中線', sub: '波段', target: '未來爆發產業', hold: '3 個月～1 年',
-    entry: '突破月線', exit: '跌破月線', demon: '忍住急著獲利的心' },
-  long: { label: '長線', sub: '價值', target: '最大權值股', hold: '數年（跨牛熊）',
-    entry: '跌破月／季／年線分批買', exit: '牛市多頭年部分調節', demon: '無視幾個月的漲跌' },
-  core: { label: '超長線', sub: '指數', target: '全球／市值型 ETF', hold: '幾十年',
-    entry: '定期定額', exit: '急需用錢才賣', demon: '無視市場大循環波動' },
-};
 const SCHOOL_KEYS = Object.keys(SCHOOLS);
 
 const RULES = [
@@ -126,14 +100,6 @@ function pills(name, options, current) {
 // 大盤溫控
 // --------------------------------------------------------------------------
 
-/** 第 i 天的 n 日均線；往前湊不滿 n 天就是 null */
-function maAt(c, i, n) {
-  if (i + 1 < n) return null;
-  let sum = 0;
-  for (let k = i - n + 1; k <= i; k += 1) sum += c[k];
-  return sum / n;
-}
-
 /** 由最後一天往回數，收盤連續在 n 日線同一側幾天（正為站上） */
 function runAt(c, n) {
   const last = c.length - 1;
@@ -152,9 +118,7 @@ function taiexState(tx) {
   if (!tx || !tx.c || tx.c.length < 60) return null;
   const c = tx.c;
   const i = c.length - 1;
-  const close = c[i];
-  const ma = { 10: maAt(c, i, 10), 20: maAt(c, i, 20), 60: maAt(c, i, 60), 240: maAt(c, i, 240) };
-  const level = close < ma[60] ? 3 : close < ma[20] ? 2 : close < ma[10] ? 1 : 0;
+  const { close, ma, level } = StockJudge.trend.taiexLevel(c);
 
   // 過去一年（250 個交易日）跌破季線幾次：手冊說一年一兩次是常態，那不是崩盤
   let breaks = 0;
@@ -233,56 +197,8 @@ function taiexCard(t, tx) {
 // 我的持股
 // --------------------------------------------------------------------------
 
-/**
- * 一檔持股照它的門派判。回傳 { tone, say, detail }：
- *   tone  exit 該出場／buy 左側買點／hold 續抱／na 判不了
- */
-function judge(p, row, level) {
-  if (!row) {
-    return { tone: 'na', say: '沒有今天的收盤價', detail: '停牌、下市，或是代號打錯了' };
-  }
-  const close = row[S_CLOSE];
-
-  // 溫控壓過門派：大盤破季線時只留超長線
-  if (level === 3 && p.school !== 'core') {
-    return { tone: 'exit', say: '大盤跌破季線：清空',
-      detail: p.school === 'long'
-        ? '溫控只留超長線。長線的左側加碼要等大盤回到季線上再說——先保命'
-        : '溫控只留超長線 ETF 與超長線股票，其餘部位全數清空' };
-  }
-
-  if (p.school === 'short' || p.school === 'mid') {
-    const short = p.school === 'short';
-    const line = row[short ? S_MA10 : S_MA20];
-    // 接在中文字後面，數字前要空一格：「跌破 10 日線」「跌破月線」
-    const name = short ? ' 10 日線' : '月線';
-    if (line === null) return { tone: 'na', say: `${name}資料不足`, detail: '上市不久，或最近停牌過' };
-    const g = gap(close, line);
-    if (close < line) {
-      return { tone: 'exit', say: `跌破${name}：無條件出場`,
-        detail: `收 ${fmt(close)}，${name.trim()} ${fmt(line)}（${pct(g)}）。猶豫只會讓虧損放大三到五倍` };
-    }
-    return { tone: 'hold', say: `站在${name}上：續抱`,
-      detail: `距${name} ${pct(g)}，收盤跌破 ${fmt(line)} 就出場。${SCHOOLS[p.school].demon}` };
-  }
-
-  if (p.school === 'long') {
-    const zones = [
-      [S_MA240, '年線', '跌破年線：大量買入（大打折）', '需要一年轉強'],
-      [S_MA60, '季線', '跌破季線：多買一點', '需要一季轉強'],
-      [S_MA20, '月線', '跌破月線：小買一點', '需要一個月轉強'],
-    ];
-    for (const [i, line, say, why] of zones) {
-      if (row[i] !== null && close < row[i]) {
-        return { tone: 'buy', say, detail: `收 ${fmt(close)}，${line} ${fmt(row[i])}（${pct(gap(close, row[i]))}），${why}。分批，不要一次買完` };
-      }
-    }
-    const noYear = row[S_MA240] === null ? '（年線資料不足，只看得到月線與季線）' : '';
-    return { tone: 'hold', say: '無感持有', detail: `不管幾天、幾週、幾個月的漲跌。3–5 年一次的大循環，牛市大賺後再部分調節${noYear}` };
-  }
-
-  return { tone: 'hold', say: '定期定額', detail: '跟著世界經濟成長放幾十年，只有生活急需用錢才賣' };
-}
+/** 一檔持股照它的門派判：算法在 lib/judge.js，個股頁的「趨勢紀律」那一行呼叫的是同一個 */
+const judge = StockJudge.trend.judge;
 
 function positionRow(p, k, level) {
   const row = state.data.stocks[p.code];

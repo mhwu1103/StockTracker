@@ -37,12 +37,7 @@ const VIEWS = [
   { value: 'rules', label: '規則' },
 ];
 
-const LEVEL = {
-  cheap: '便宜',
-  below: '相對便宜',
-  above: '偏貴',
-  pricey: '昂貴',
-};
+const LEVEL = StockJudge.value.LEVEL;   // 位階的名稱與單檔判定在 lib/judge.js，個股頁也用同一份
 
 const LEVEL_FILTERS = [
   { value: 'cheap', label: '便宜' },
@@ -822,25 +817,26 @@ function searchCard({ code, s, etf }, river = false) {
     </article>`;
   }
 
-  const fin = s.ind === '金融保險';
+  const j = StockJudge.value.judge(s, state.data.rules);
+  const { fin } = j;
   const b = s.peBand;
   const rev = s.rev;
   let note = '';
-  if (s.digest) note = `<b class="val-digest">成長消化得掉：粗估明年 ${fmt(s.fwd, 1)} 倍</b>`;
-  else if (s.trap) note = '<b class="val-trap">營收衰退，便宜可能是陷阱</b>';
-  else if (s.fwd) note = `<span class="val-muted">粗估明年 ${fmt(s.fwd, 1)} 倍</span>`;
-  const pe = s.pe === null
+  if (j.note === 'digest') note = `<b class="val-digest">成長消化得掉：粗估明年 ${fmt(s.fwd, 1)} 倍</b>`;
+  else if (j.note === 'trap') note = '<b class="val-trap">營收衰退，便宜可能是陷阱</b>';
+  else if (j.note === 'fwd') note = `<span class="val-muted">粗估明年 ${fmt(s.fwd, 1)} 倍</span>`;
+  const pe = j.pe === 'none'
     ? '<span class="val-muted">虧損或沒有本益比，不評價</span>'
-    : s.pe > state.data.rules.peMax
+    : j.pe === 'over'
       ? `<span>${fmt(s.pe, 1)} 倍</span><span class="val-muted">超過 ${state.data.rules.peMax} 倍：獲利接近零時的本益比沒有意義，不評價</span>`
-    : `<span>${fmt(s.pe, 1)} 倍 ${lvChip(s.peLv)}</span>${b
+    : `<span>${fmt(s.pe, 1)} 倍 ${lvChip(s.peLv)}</span>${j.pe === 'band'
       ? `<span class="val-muted">平均最低 ${fmt(b.lo, 1)}／平均 ${fmt(b.avg, 1)}／平均最高 ${fmt(b.hi, 1)}（${b.years} 年）</span>`
       : '<span class="val-muted">歷史不滿三年，不評價</span>'}${note}`;
   const growth = rev
     ? `<span>${esc(state.data.revMonth)} 年增 <b class="${dir(rev.yoy)}">${pct(rev.yoy)}</b>（上月 ${pct(rev.yoyPrev)}、近三月平均 ${pct(rev.yoy3)}）</span>${
       rev.high ? '<span class="val-good">營收創一年新高</span>' : ''}`
     : '<span class="val-muted">沒有月營收</span>';
-  const under = s.yldPrice && s.price && s.price <= s.yldPrice;
+  const { under } = j;
   const income = `<span>殖利率 ${s.yld ? `${fmt(s.yld, 2)}%` : '—'}・5% 殖利率價 ${s.yldPrice ? fmt(s.yldPrice, 2) : '—'}${
     under ? ' <b class="val-good">股價在它下面</b>' : ''}</span>
     <span>股淨比 ${fmt(s.pb, 2)} ${fin ? lvChip(s.pbLv) : '<span class="val-muted">（金融股才用這把尺）</span>'}</span>${
@@ -1025,6 +1021,12 @@ async function main() {
   }
   bind();
   bindSearch();
+  // 個股頁的「估值」連結帶 ?q=代號 過來：直接打開這一檔的判斷卡
+  const q = new URLSearchParams(location.search).get('q');
+  if (q && $('#q')) {
+    state.q = q;
+    $('#q').value = q;
+  }
   render();
 }
 
