@@ -29,6 +29,18 @@ const KLINE_EVENTS = {
   sell: { position: 'aboveBar', shape: 'arrowDown', color: '#2f6fed', text: '賣', size: 0.8 },
 };
 
+// 個股 K 線底下可選的技術指標。MACD 與 RSI 的參數、暖身天數跟 build_history.py 一致，
+// 數字才會跟「MACD」「RSI」兩個選股分頁對得起來；KD 用台股慣用的 9／3／3。
+const KLINE_INDS = [
+  { value: 'none', label: '不加指標' },
+  { value: 'macd', label: 'MACD' },
+  { value: 'kd', label: 'KD' },
+  { value: 'rsi', label: 'RSI' },
+];
+const KLINE_IND_KEY = 'stocktracker.klineind';
+const IND_WARMUP = { macd: 60, kd: 20, rsi: 60 };
+const IND_COLORS = { a: '#f79009', b: '#2f6fed', c: '#7b61ff' };
+
 // K 線要往前多抓幾個月當均線的暖身。60 日線約需三個月，湊不齊的那幾天就空著。
 const KLINE_LEAD_MONTHS = 3;
 
@@ -94,6 +106,8 @@ const state = {
   // 「組合」分頁的條件。空字串＝不限；days 是穿越／交叉類條件共用的天數
   combo: { days: '3', vh: '', lots: '', bar: '', ma: '', stack: '', macd: '', zone: '', rsi: '', rsiv: '' },
   structK: 3,          // 「結構」分頁的樞紐敏感度：3 短波段、5 大波段
+  klineInd: 'none',    // 個股 K 線底下的技術指標（KLINE_INDS），記在 localStorage
+  klineRedraw: null,   // 個股頁換指標時只重畫 K 線那一張
   structDir: 'any',    // 「結構」分頁的方向篩選：any 不限、up 向上、down 向下
   structPhase: 1,      // 「結構」分頁選中的階段（STRUCT_PHASES 的索引）
   structDays: 5,       // 「結構」分頁的「近 N 個交易日內走進這個階段」，0 是不限
@@ -315,8 +329,8 @@ yearFile.cache = new Map();
 
 const STRATEGY_NAMES = { a: '動能＋營收創高', b: '好財報＋開高', c: '處置期間' };
 
-async function loadStockEvents(code, from, to) {
-  const y0 = Number(from.slice(0, 4));
+async function loadStockEvents(code, from, to, warmFrom = from) {
+  const y0 = Number(warmFrom.slice(0, 4));
   const y1 = Number(to.slice(0, 4));
   const years = [];
   for (let y = y0; y <= y1; y += 1) years.push(y);
@@ -327,7 +341,9 @@ async function loadStockEvents(code, from, to) {
   ]);
   const items = [];
   const periods = [];
+  const factors = {};          // 給 RSI 還原除權息用，含暖身那一段
   ex.forEach((file) => ((file && file[code]) || []).forEach(([date, f]) => {
+    factors[date] = f;
     items.push({ date, kind: 'ex', label: `除權息：參考價比前收盤低 ${num((1 - f) * 100, 2)}%` });
   }));
   disp.forEach((file) => (file || []).forEach((r) => {
@@ -349,7 +365,7 @@ async function loadStockEvents(code, from, to) {
       });
     });
   }
-  return { items: items.filter((e) => e.date >= from && e.date <= to), periods };
+  return { items: items.filter((e) => e.date >= from && e.date <= to), periods, factors };
 }
 
 /** 目前範圍的每日成交值序列（index.json 裡三種範圍各存一份）*/
@@ -3072,6 +3088,52 @@ function loadKlineLib() {
   return loadKlineLib.promise;
 }
 
+/**
+ * 技術指標，跟 series 等長（暖身不足的是 null）。
+ *   macd  DIF＝EMA12 − EMA26、DEA＝DIF 的 EMA9、柱＝DIF − DEA（起點是第一天收盤，同 build_history.py）
+ *   kd    RSV9、K＝⅔ 前K＋⅓ RSV、D＝⅔ 前D＋⅓ K，起點 50
+ *   rsi   Wilder 14 日，漲跌用還原除權息的百分比；前 14 天簡單平均起頭。超過 ±20% 的當成沒漲跌
+ *         （分割、減資這類 exright 沒寫到的事件），同 build_history.py
+ * factors 是 { 除權息日: 參考價 ÷ 前收盤 }。
+ */
+function klineIndicator(type, series, factors = {}) {
+  const n = series.length;
+  const out = { a: new Array(n).fill(null), b: new Array(n).fill(null), c: new Array(n).fill(null) };
+  const warm = IND_WARMUP[type];
+  if (type === 'macd') {
+    const [f, sl, sg] = [12, 26, 9].map((x) => 2 / (x + 1));
+    let ef = null; let es = null; let dea = 0;
+    series.forEach((r, i) => {
+      if (ef === null) { ef = r.c; es = r.c; } else {
+        ef += f * (r.c - ef); es += sl * (r.c - es); dea += sg * ((ef - es) - dea);
+      }
+      if (i + 1 >= warm) { out.a[i] = ef - es; out.b[i] = dea; out.c[i] = ef - es - dea; }
+    });
+  } else if (type === 'kd') {
+    let k = 50; let d = 50;
+    series.forEach((r, i) => {
+      const win = series.slice(Math.max(0, i - 8), i + 1);
+      const hi = Math.max(...win.map((x) => x.h));
+      const lo = Math.min(...win.map((x) => x.l));
+      const rsv = hi === lo ? 50 : ((r.c - lo) / (hi - lo)) * 100;
+      k = (2 * k + rsv) / 3; d = (2 * d + k) / 3;
+      if (i + 1 >= warm) { out.a[i] = k; out.b[i] = d; }
+    });
+  } else if (type === 'rsi') {
+    const N = 14;
+    let u = 0; let dn = 0; let cnt = 0;
+    for (let i = 1; i < n; i += 1) {
+      const ratio = series[i].c / (series[i - 1].c * (factors[series[i].date] || 1));
+      const ch = ratio > 0.8 && ratio < 1.25 ? (ratio - 1) * 100 : 0;
+      const up = Math.max(ch, 0); const down = Math.max(-ch, 0);
+      cnt += 1;
+      if (cnt <= N) { u += up / N; dn += down / N; } else { u = (u * (N - 1) + up) / N; dn = (dn * (N - 1) + down) / N; }
+      if (cnt >= warm) out.a[i] = dn === 0 ? 100 : 100 - 100 / (1 + u / dn);
+    }
+  }
+  return out;
+}
+
 /** 套件回傳的時間可能是 '2026-10-22'、{ year, month, day } 或 UNIX 秒，一律轉回 '2026-10-22' */
 function klineDate(t) {
   if (typeof t === 'string') return t;
@@ -3093,6 +3155,7 @@ function klineTheme() {
  *   { kind: 'marks', items: [{ date, high }] }  結構頁的樞紐高／低點
  *   { kind: 'events', items, periods }         個股頁的除權息／處置／策略買賣（loadStockEvents）
  *   { kind: 'insti', rows }                    個股頁：下面多一格三大法人買賣超合計（億）
+ *   { kind: 'ind', type, factors }             個股頁：再下面一格技術指標（KLINE_INDS；none 就不加）
  * 均線用完整序列（含 offset 之前那段暖身）算，畫的時候切掉暖身段。
  */
 function drawCandles(LWC, box, series, offset = 0, extras = []) {
@@ -3148,7 +3211,7 @@ function drawCandles(LWC, box, series, offset = 0, extras = []) {
   const notes = new Map();        // K 線日期 → 說明列要多列的事件
   const periods = [];
   let instiByDate = null;
-  let paintInsti = null;
+  let repaint = null;
   extras.forEach((x) => {
     if (x.kind === 'level') {
       candle.createPriceLine({ price: x.price, color: x.color, lineWidth: 1,
@@ -3174,18 +3237,49 @@ function drawCandles(LWC, box, series, offset = 0, extras = []) {
       const bars = chart.addSeries(LWC.HistogramSeries, {
         priceLineVisible: false, lastValueVisible: false, priceFormat: { type: 'price', precision: 2, minMove: 0.01 },
       }, 1);
-      paintInsti = (t) => bars.setData(candles.flatMap((r) => {
+      repaint = (t) => bars.setData(candles.flatMap((r) => {
         const v = instiByDate.get(r.date);
         if (!v) return [];
         const sum = v.fo + v.tr + v.de;
         return [{ time: r.date, value: sum, color: sum >= 0 ? t.up : t.down }];
       }));
-      paintInsti(theme);
+      repaint(theme);
       const panes = chart.panes();
       panes[0].setStretchFactor(3);
       panes[1].setStretchFactor(1);
     }
   });
+  let ind = null;               // { type, v: { a, b, c } }，說明列要用
+  const indX = extras.find((x) => x.kind === 'ind' && x.type !== 'none');
+  if (indX) {
+    const full = klineIndicator(indX.type, series, indX.factors);
+    const v = { a: full.a.slice(offset), b: full.b.slice(offset), c: full.c.slice(offset) };
+    ind = { type: indX.type, v };
+    const pane = chart.panes().length;
+    const pts = (arr) => candles.flatMap((r, j) => (arr[j] === null ? [] : [{ time: r.date, value: arr[j] }]));
+    const line = (arr, color) => chart.addSeries(LWC.LineSeries, {
+      color, lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false,
+    }, pane).setData(pts(arr));
+    if (ind.type === 'macd') {
+      const osc = chart.addSeries(LWC.HistogramSeries, { priceLineVisible: false, lastValueVisible: false }, pane);
+      const paintOsc = (t) => osc.setData(candles.flatMap((r, j) => (v.c[j] === null ? []
+        : [{ time: r.date, value: v.c[j], color: v.c[j] >= 0 ? t.up : t.down }])));
+      paintOsc(theme);
+      const prevPaint = repaint;
+      repaint = (t) => { if (prevPaint) prevPaint(t); paintOsc(t); };
+    }
+    line(v.a, IND_COLORS.a);
+    if (ind.type !== 'rsi') line(v.b, IND_COLORS.b);
+    // 參考線：KD 的 80／20、RSI 的 70／50／30（RSI 分頁看的就是這三條）
+    const guides = { kd: [80, 20], rsi: [70, 50, 30], macd: [] }[ind.type];
+    if (guides.length) {
+      const host = chart.panes()[pane].getSeries()[0];
+      guides.forEach((g) => host.createPriceLine({ price: g, color: theme.text, lineWidth: 1,
+        lineStyle: LWC.LineStyle.Dotted, axisLabelVisible: false }));
+    }
+    chart.panes()[0].setStretchFactor(3);
+    chart.panes()[pane].setStretchFactor(1);
+  }
   if (markers.length) {
     markers.sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : 0));
     LWC.createSeriesMarkers(candle, markers);
@@ -3213,6 +3307,18 @@ function drawCandles(LWC, box, series, offset = 0, extras = []) {
         <span class="kline-legend__sub">外 ${signedOku(v.fo)}　投 ${signedOku(v.tr)}　自 ${signedOku(v.de)}</span>`
         : '<span class="kline-legend__sub">三邊都不到 0.05 億</span>'}</div>`;
     }
+    const indLegend = (k) => {
+      if (!ind) return '';
+      const { a, b, c } = ind.v;
+      const f = (x) => (x === null ? '—' : num(x, 2));
+      const span = (color, text) => `<span style="color:${color}">${text}</span>`;
+      const body = {
+        macd: () => `${span(IND_COLORS.a, `DIF ${f(a[k])}`)}${span(IND_COLORS.b, `DEA ${f(b[k])}`)}柱 ${f(c[k])}`,
+        kd: () => `${span(IND_COLORS.a, `K ${f(a[k])}`)}${span(IND_COLORS.b, `D ${f(b[k])}`)}`,
+        rsi: () => span(IND_COLORS.a, `RSI14 ${f(a[k])}`),
+      }[ind.type]();
+      return `<div class="kline-legend__ma">${body}</div>`;
+    };
     const events = [
       ...periods.filter((p) => p.from <= r.date && r.date <= p.to && !(notes.get(r.date) || []).some((e) => e.kind === 'disp'))
         .map((p) => p.label),
@@ -3221,7 +3327,7 @@ function drawCandles(LWC, box, series, offset = 0, extras = []) {
     legend.innerHTML = `<div><b>${esc(r.date)}</b>
         開 ${num(r.o, 2)}　${r.bare ? '' : `高 ${num(r.h, 2)}　低 ${num(r.l, 2)}　`}收 <b class="${cls}">${num(r.c, 2)}</b>
         ${chg === null ? '' : `<em class="${cls}">${chg > 0 ? '+' : ''}${chg.toFixed(2)}%</em>`}</div>
-      <div class="kline-legend__ma">${mav}</div>${insti}
+      <div class="kline-legend__ma">${mav}</div>${insti}${indLegend(j)}
       ${events.map((t) => `<div class="kline-legend__event">${esc(t)}</div>`).join('')}`;
   };
   paintLegend(candles.length - 1);
@@ -3236,12 +3342,13 @@ function drawCandles(LWC, box, series, offset = 0, extras = []) {
     chart.applyOptions({ layout: { textColor: t.text, panes: { separatorColor: t.line } },
       grid: { horzLines: { color: t.line } } });
     candle.applyOptions({ upColor: t.up, downColor: t.down, wickUpColor: t.up, wickDownColor: t.down });
-    if (paintInsti) paintInsti(t);
+    if (repaint) repaint(t);
   });
   watch.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
 
-  state.charts.push({ destroy() { watch.disconnect(); chart.remove(); legend.remove(); } });
-  return { chart, lines };
+  const handle = { chart, lines, destroy() { watch.disconnect(); chart.remove(); legend.remove(); } };
+  state.charts.push(handle);
+  return handle;
 }
 
 async function renderStockPicker(view) {
@@ -3656,13 +3763,16 @@ async function renderStock(view, code) {
     <section class="card">
       <h2>日 K 線 <small>${drawn ? `近 ${drawn} 個交易日` : '無資料'}</small></h2>
       ${drawn
-        ? `<div class="chart-box tall kline kline--panes" id="c-kline"></div>
+        ? `${pills('klineind', KLINE_INDS, state.klineInd)}
+           <div class="chart-box tall kline kline--panes" id="c-kline"></div>
            <p class="note">紅漲綠跌，實體是開盤到收盤、影線是當日最高最低。
            三條均線由這張圖自己的收盤價現算，湊不滿天數的那幾天就不畫。
            可以拖曳、滾輪或兩指縮放，滑過去左上角會換成那一天的開高低收。
            K 線上的記號：<b>息</b> 除權息、<b>處</b> 處置開始（處置期間滑過去會標「處置中」）、
            <b>買／賣</b> 本站策略實際的進出場。下面那一格是三大法人買賣超合計（億，估算），
            三邊都不到 0.05 億的日子沒有柱子。
+           上面的按鈕可以在最下面再加一格技術指標：MACD（12／26／9）與 RSI（14 日、扣掉除權息的跳空）
+           跟「MACD」「RSI」兩個選股分頁同一套算法；KD 是 9／3／3。都要累積夠天數才開始畫。
            價格沒有還原權值，除權息當天的跳空是真的跳空，不是資料錯。</p>
            ${avgPrice === null ? '' : `<p class="note">那條虛線是<b>${esc(avgLabel)}</b>
            ${num(avgPrice, 2)}：${avgDaysText}外資
@@ -3713,12 +3823,26 @@ async function renderStock(view, code) {
   try {
     if (drawn) {
       const [LWC, events] = await Promise.all([loadKlineLib(),
-        loadStockEvents(code, series[klineFrom].date, series[series.length - 1].date)]);
-      drawCandles(LWC, $('#c-kline'), series, klineFrom, [
-        ...(avgPrice === null ? [] : [{ kind: 'level', price: avgPrice, label: avgLabel, color: INSTI_COLORS.fo }]),
-        { kind: 'events', ...events },
-        ...(insti.length ? [{ kind: 'insti', rows: insti }] : []),
-      ]);
+        loadStockEvents(code, series[klineFrom].date, series[series.length - 1].date, series[0].date)]);
+      const box = $('#c-kline');
+      let handle = null;
+      // 換指標只重畫這一張，拖曳縮放到哪裡就留在哪裡
+      state.klineRedraw = () => {
+        const range = handle && handle.chart.timeScale().getVisibleLogicalRange();
+        if (handle) {
+          handle.destroy();
+          state.charts = state.charts.filter((c) => c !== handle);
+        }
+        box.classList.toggle('kline--ind', state.klineInd !== 'none');
+        handle = drawCandles(LWC, box, series, klineFrom, [
+          ...(avgPrice === null ? [] : [{ kind: 'level', price: avgPrice, label: avgLabel, color: INSTI_COLORS.fo }]),
+          { kind: 'events', ...events },
+          ...(insti.length ? [{ kind: 'insti', rows: insti }] : []),
+          { kind: 'ind', type: state.klineInd, factors: events.factors },
+        ]);
+        if (range) handle.chart.timeScale().setVisibleLogicalRange(range);
+      };
+      state.klineRedraw();
     }
     const Chart = await loadChartJs();
     if (insti.length) {
@@ -8545,6 +8669,17 @@ function bindGlobalControls() {
   $('#view').addEventListener('click', (e) => {
     const pill = e.target.closest('.pill');
     if (!pill) return;
+    if (pill.dataset.klineind) {
+      state.klineInd = pill.dataset.klineind;
+      try {
+        localStorage.setItem(KLINE_IND_KEY, state.klineInd);
+      } catch (err) {
+        /* 記不住就算了，下次回到不加指標 */
+      }
+      pill.parentElement.querySelectorAll('.pill').forEach((b) => b.classList.toggle('active', b === pill));
+      if (state.klineRedraw) state.klineRedraw();
+      return;
+    }
     if (pill.dataset.baseline) state.baseline = Number(pill.dataset.baseline);
     if (pill.dataset.span) state.span = Number(pill.dataset.span);
     if (pill.dataset.gridspan) state.gridSpan = Number(pill.dataset.gridspan);
@@ -8822,6 +8957,8 @@ async function start() {
     if (RUN_OKUS.some((o) => o.value === runOku)) state.runOku = runOku;
     const structK = Number(localStorage.getItem(STRUCT_K_KEY));
     if (STRUCT_KS.some((o) => o.value === structK)) state.structK = structK;
+    const klineInd = localStorage.getItem(KLINE_IND_KEY);
+    if (KLINE_INDS.some((o) => o.value === klineInd)) state.klineInd = klineInd;
   } catch (err) {
     /* 讀不到就用預設的「全部」與「官方產業」 */
   }

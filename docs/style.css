@@ -1238,6 +1238,9 @@ select, input, button {
 /* 個股頁的 K 線下面多一格法人，整張要高一點才不會把 K 線壓扁 */
 .chart-box.tall.kline--panes { height: 400px; }
 @media (min-width: 720px) { .chart-box.tall.kline--panes { height: 520px; } }
+/* 再加一格技術指標時整張再高一點，每一格才不會被壓扁 */
+.chart-box.tall.kline--panes.kline--ind { height: 500px; }
+@media (min-width: 720px) { .chart-box.tall.kline--panes.kline--ind { height: 640px; } }
 
 /* ---------- 美股頁的散點圖 ----------
    兩軸同一個尺度，對角線才是 45 度、落差才讀得出來，所以圖是方的。
