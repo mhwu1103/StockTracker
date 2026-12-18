@@ -21,6 +21,14 @@ const KLINE_MAS = [
   { win: 60, color: '#7b61ff' },
 ];
 
+// 個股 K 線上的事件記號（loadStockEvents）。顏色避開紅綠，免得跟漲跌搞混
+const KLINE_EVENTS = {
+  ex: { position: 'aboveBar', shape: 'circle', color: '#6b7480', text: '息', size: 0.8 },
+  disp: { position: 'aboveBar', shape: 'square', color: '#f79009', text: '處', size: 0.8 },
+  buy: { position: 'belowBar', shape: 'arrowUp', color: '#2f6fed', text: '買', size: 0.8 },
+  sell: { position: 'aboveBar', shape: 'arrowDown', color: '#2f6fed', text: '賣', size: 0.8 },
+};
+
 // K 線要往前多抓幾個月當均線的暖身。60 日線約需三個月，湊不齊的那幾天就空著。
 const KLINE_LEAD_MONTHS = 3;
 
@@ -287,6 +295,61 @@ async function loadKlineAuto(code, market, fromMonth, toMonth) {
     if (rows.length) return rows;
   }
   return [];
+}
+
+/**
+ * 疊在個股 K 線上的事件：除權息、處置、策略的實際買賣。日期是事件本身的日期（處置是日曆日的
+ * 起日），對到哪一根 K 由 drawCandles 處理。年檔各讀一次就記著，換股票不用重抓。
+ *
+ *   exright/<年>.json   {代號: [[除權息日, 參考價 ÷ 前收盤], ...]}
+ *   disposal/<年>.json  [[公布日, 代號, 名稱, 處置起日, 處置迄日, 第幾次, 撮合間隔分鐘, 市場], ...]
+ *   strategy.json       三套策略 live 的 trades（已出場）與 holdings（持有中）
+ *
+ * 處置的年檔以公布日分，年初那幾筆可能是前一年底公布的，所以往前多讀一年。
+ */
+const yearFile = (path) => {
+  if (!yearFile.cache.has(path)) yearFile.cache.set(path, getJSON(path).catch(() => null));
+  return yearFile.cache.get(path);
+};
+yearFile.cache = new Map();
+
+const STRATEGY_NAMES = { a: '動能＋營收創高', b: '好財報＋開高', c: '處置期間' };
+
+async function loadStockEvents(code, from, to) {
+  const y0 = Number(from.slice(0, 4));
+  const y1 = Number(to.slice(0, 4));
+  const years = [];
+  for (let y = y0; y <= y1; y += 1) years.push(y);
+  const [ex, disp, strat] = await Promise.all([
+    Promise.all(years.map((y) => yearFile(`${DATA}/exright/${y}.json`))),
+    Promise.all([y0 - 1, ...years].map((y) => yearFile(`${DATA}/disposal/${y}.json`))),
+    yearFile(`${DATA}/strategy.json`),
+  ]);
+  const items = [];
+  const periods = [];
+  ex.forEach((file) => ((file && file[code]) || []).forEach(([date, f]) => {
+    items.push({ date, kind: 'ex', label: `除權息：參考價比前收盤低 ${num((1 - f) * 100, 2)}%` });
+  }));
+  disp.forEach((file) => (file || []).forEach((r) => {
+    if (r[1] !== code || r[4] < from || r[3] > to) return;
+    const label = `第 ${r[5]} 次處置 ${r[3]}～${r[4]}（約每 ${r[6]} 分鐘撮合）`;
+    items.push({ date: r[3], kind: 'disp', label });
+    periods.push({ from: r[3], to: r[4], label: `處置中：${label}` });
+  }));
+  if (strat) {
+    [['a', strat], ['b', strat.b], ['c', strat.c]].forEach(([key, st]) => {
+      const live = st && st.live;
+      if (!live) return;
+      [...(live.trades || []), ...(live.holdings || [])].filter((t) => t.c === code).forEach((t) => {
+        items.push({ date: t.ed, kind: 'buy', label: `策略「${STRATEGY_NAMES[key]}」買進` });
+        if (t.xd) {
+          items.push({ date: t.xd, kind: 'sell',
+            label: `策略「${STRATEGY_NAMES[key]}」賣出${t.r === undefined ? '' : `，這筆 ${signedPct(t.r)}`}` });
+        }
+      });
+    });
+  }
+  return { items: items.filter((e) => e.date >= from && e.date <= to), periods };
 }
 
 /** 目前範圍的每日成交值序列（index.json 裡三種範圍各存一份）*/
@@ -3028,6 +3091,8 @@ function klineTheme() {
  * 日 K 線。`box` 是放圖的 div；`extras` 是疊在圖上的東西：
  *   { kind: 'level', price, label, color }   一條水平虛線（法人均價、被突破的前高）
  *   { kind: 'marks', items: [{ date, high }] }  結構頁的樞紐高／低點
+ *   { kind: 'events', items, periods }         個股頁的除權息／處置／策略買賣（loadStockEvents）
+ *   { kind: 'insti', rows }                    個股頁：下面多一格三大法人買賣超合計（億）
  * 均線用完整序列（含 offset 之前那段暖身）算，畫的時候切掉暖身段。
  */
 function drawCandles(LWC, box, series, offset = 0, extras = []) {
@@ -3039,7 +3104,8 @@ function drawCandles(LWC, box, series, offset = 0, extras = []) {
   const chart = LWC.createChart(box, {
     autoSize: true,
     layout: { background: { type: LWC.ColorType.Solid, color: 'transparent' },
-      textColor: theme.text, fontSize: 11, attributionLogo: true },
+      textColor: theme.text, fontSize: 11, attributionLogo: true,
+      panes: { separatorColor: theme.line } },
     grid: { vertLines: { visible: false }, horzLines: { color: theme.line } },
     // 上緣留給左上角的說明列；手機上那兩行比較佔高度
     rightPriceScale: { borderVisible: false,
@@ -3049,7 +3115,9 @@ function drawCandles(LWC, box, series, offset = 0, extras = []) {
     // 手機上直的滑動要留給整頁捲動，不然手指一碰到圖就卡住
     handleScroll: { vertTouchDrag: false },
     // 十字線底下的日期：預設是「22 10月 '26」，改成跟全站一樣的 2026-10-22
-    localization: { locale: 'zh-TW', priceFormatter: (p) => num(p, 2), timeFormatter: klineDate },
+    // 價格最多兩位小數、尾巴的 0 不寫：2,125、186.5、32.45；法人那格的 50.00 也就成了 50
+    localization: { locale: 'zh-TW', timeFormatter: klineDate,
+      priceFormatter: (p) => p.toLocaleString('en-US', { maximumFractionDigits: 2 }) },
   });
 
   const candle = chart.addSeries(LWC.CandlestickSeries, {
@@ -3068,20 +3136,60 @@ function drawCandles(LWC, box, series, offset = 0, extras = []) {
     return line;
   });
 
+  // 事件的日期不一定是交易日（處置起日是日曆日、除權息那天可能停牌），對到當天或之後的第一根 K
+  const dates = candles.map((r) => r.date);
+  const snap = (date) => {
+    let lo = 0;
+    let hi = dates.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (dates[mid] < date) lo = mid + 1; else hi = mid; }
+    return dates[lo];
+  };
+  const markers = [];
+  const notes = new Map();        // K 線日期 → 說明列要多列的事件
+  const periods = [];
+  let instiByDate = null;
+  let paintInsti = null;
   extras.forEach((x) => {
     if (x.kind === 'level') {
       candle.createPriceLine({ price: x.price, color: x.color, lineWidth: 1,
         lineStyle: LWC.LineStyle.Dashed, axisLabelVisible: true, title: x.label });
     } else if (x.kind === 'marks') {
-      LWC.createSeriesMarkers(candle, x.items.map((m) => ({
+      x.items.forEach((m) => markers.push({
         time: m.date,
         position: m.high ? 'aboveBar' : 'belowBar',
         shape: m.high ? 'arrowUp' : 'arrowDown',
         color: m.high ? theme.up : theme.down,
         size: 0.7,
-      })));
+      }));
+    } else if (x.kind === 'events') {
+      x.items.forEach((e) => {
+        const time = snap(e.date);
+        if (!time) return;
+        markers.push({ time, ...KLINE_EVENTS[e.kind] });
+        notes.set(time, [...(notes.get(time) || []), e]);
+      });
+      periods.push(...x.periods);
+    } else if (x.kind === 'insti') {
+      instiByDate = new Map(x.rows.map((r) => [r.date, r]));
+      const bars = chart.addSeries(LWC.HistogramSeries, {
+        priceLineVisible: false, lastValueVisible: false, priceFormat: { type: 'price', precision: 2, minMove: 0.01 },
+      }, 1);
+      paintInsti = (t) => bars.setData(candles.flatMap((r) => {
+        const v = instiByDate.get(r.date);
+        if (!v) return [];
+        const sum = v.fo + v.tr + v.de;
+        return [{ time: r.date, value: sum, color: sum >= 0 ? t.up : t.down }];
+      }));
+      paintInsti(theme);
+      const panes = chart.panes();
+      panes[0].setStretchFactor(3);
+      panes[1].setStretchFactor(1);
     }
   });
+  if (markers.length) {
+    markers.sort((a, b) => (a.time < b.time ? -1 : a.time > b.time ? 1 : 0));
+    LWC.createSeriesMarkers(candle, markers);
+  }
   chart.timeScale().fitContent();
 
   // 左上角的說明列：平常顯示最後一天，十字線移到哪一天就換成那一天
@@ -3097,10 +3205,24 @@ function drawCandles(LWC, box, series, offset = 0, extras = []) {
     const cls = chg === null ? '' : trend(chg);
     const mav = KLINE_MAS.map((ma, i) => (mas[i][j] === null ? ''
       : `<span style="color:${ma.color}">MA${ma.win} ${num(mas[i][j], 2)}</span>`)).join('');
+    let insti = '';
+    if (instiByDate) {
+      const v = instiByDate.get(r.date);
+      const sum = v ? v.fo + v.tr + v.de : null;
+      insti = `<div>法人合計 ${v ? `<b class="${trend(sum)}">${signedOku(sum)}</b>
+        <span class="kline-legend__sub">外 ${signedOku(v.fo)}　投 ${signedOku(v.tr)}　自 ${signedOku(v.de)}</span>`
+        : '<span class="kline-legend__sub">三邊都不到 0.05 億</span>'}</div>`;
+    }
+    const events = [
+      ...periods.filter((p) => p.from <= r.date && r.date <= p.to && !(notes.get(r.date) || []).some((e) => e.kind === 'disp'))
+        .map((p) => p.label),
+      ...(notes.get(r.date) || []).map((e) => e.label),
+    ];
     legend.innerHTML = `<div><b>${esc(r.date)}</b>
         開 ${num(r.o, 2)}　${r.bare ? '' : `高 ${num(r.h, 2)}　低 ${num(r.l, 2)}　`}收 <b class="${cls}">${num(r.c, 2)}</b>
         ${chg === null ? '' : `<em class="${cls}">${chg > 0 ? '+' : ''}${chg.toFixed(2)}%</em>`}</div>
-      <div class="kline-legend__ma">${mav}</div>`;
+      <div class="kline-legend__ma">${mav}</div>${insti}
+      ${events.map((t) => `<div class="kline-legend__event">${esc(t)}</div>`).join('')}`;
   };
   paintLegend(candles.length - 1);
   chart.subscribeCrosshairMove((p) => {
@@ -3111,8 +3233,10 @@ function drawCandles(LWC, box, series, offset = 0, extras = []) {
   // 切換深淺色時跟著換色
   const watch = new MutationObserver(() => {
     const t = klineTheme();
-    chart.applyOptions({ layout: { textColor: t.text }, grid: { horzLines: { color: t.line } } });
+    chart.applyOptions({ layout: { textColor: t.text, panes: { separatorColor: t.line } },
+      grid: { horzLines: { color: t.line } } });
     candle.applyOptions({ upColor: t.up, downColor: t.down, wickUpColor: t.up, wickDownColor: t.down });
+    if (paintInsti) paintInsti(t);
   });
   watch.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
 
@@ -3532,10 +3656,13 @@ async function renderStock(view, code) {
     <section class="card">
       <h2>日 K 線 <small>${drawn ? `近 ${drawn} 個交易日` : '無資料'}</small></h2>
       ${drawn
-        ? `<div class="chart-box tall kline" id="c-kline"></div>
+        ? `<div class="chart-box tall kline kline--panes" id="c-kline"></div>
            <p class="note">紅漲綠跌，實體是開盤到收盤、影線是當日最高最低。
            三條均線由這張圖自己的收盤價現算，湊不滿天數的那幾天就不畫。
            可以拖曳、滾輪或兩指縮放，滑過去左上角會換成那一天的開高低收。
+           K 線上的記號：<b>息</b> 除權息、<b>處</b> 處置開始（處置期間滑過去會標「處置中」）、
+           <b>買／賣</b> 本站策略實際的進出場。下面那一格是三大法人買賣超合計（億，估算），
+           三邊都不到 0.05 億的日子沒有柱子。
            價格沒有還原權值，除權息當天的跳空是真的跳空，不是資料錯。</p>
            ${avgPrice === null ? '' : `<p class="note">那條虛線是<b>${esc(avgLabel)}</b>
            ${num(avgPrice, 2)}：${avgDaysText}外資
@@ -3585,8 +3712,13 @@ async function renderStock(view, code) {
 
   try {
     if (drawn) {
-      drawCandles(await loadKlineLib(), $('#c-kline'), series, klineFrom,
-        avgPrice === null ? [] : [{ kind: 'level', price: avgPrice, label: avgLabel, color: INSTI_COLORS.fo }]);
+      const [LWC, events] = await Promise.all([loadKlineLib(),
+        loadStockEvents(code, series[klineFrom].date, series[series.length - 1].date)]);
+      drawCandles(LWC, $('#c-kline'), series, klineFrom, [
+        ...(avgPrice === null ? [] : [{ kind: 'level', price: avgPrice, label: avgLabel, color: INSTI_COLORS.fo }]),
+        { kind: 'events', ...events },
+        ...(insti.length ? [{ kind: 'insti', rows: insti }] : []),
+      ]);
     }
     const Chart = await loadChartJs();
     if (insti.length) {
