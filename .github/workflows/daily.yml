@@ -399,8 +399,22 @@ jobs:
           path: docs
 
       # 有名稱，健康檢查的推播才不會只寫「deployment」。
+      # 發佈偶爾會因為 GitHub 的 API 抓不到剛上傳的 artifact 而失敗（2026-12-16），過一下重試通常就好：
+      # 第一次設 continue-on-error，失敗就等 60 秒再發一次；第二次才會讓排程變紅。
+      # 第一次失敗但重試成功時，健康檢查不會推播（check_health.py 的 RETRIED）。
+      - name: 發佈網站（第一次）
+        id: deployment_1
+        continue-on-error: true
+        uses: actions/deploy-pages@v4
+
+      - name: 等一分鐘再重試發佈
+        id: deployment_wait
+        if: steps.deployment_1.outcome == 'failure'
+        run: sleep 60
+
       - name: 發佈網站
         id: deployment
+        if: steps.deployment_1.outcome == 'failure'
         uses: actions/deploy-pages@v4
 
       # 沒設定 secret 時會自動略過，不會讓整個流程失敗。
@@ -414,7 +428,7 @@ jobs:
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          SITE_URL: ${{ steps.deployment.outputs.page_url }}
+          SITE_URL: ${{ steps.deployment_1.outputs.page_url || steps.deployment.outputs.page_url }}
           # 自選股清單（逗號分隔代號）。有設的話，全市場那一則之後再多發自選股的兩則。
           WATCHLIST: ${{ secrets.WATCHLIST }}
         run: python scripts/notify_telegram.py

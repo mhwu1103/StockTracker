@@ -77,13 +77,25 @@ def step_info() -> dict:
     return out
 
 
+# 第一次嘗試 id → 重試那步的 id（daily.yml 的發佈網站）。有重試就只看重試的結果：
+# 成功就不算異常，失敗就只列重試那一步，不把同一件事列兩次
+RETRIED = {"deployment_1": "deployment"}
+
+
 def failed_steps(raw: str) -> list:
     """[(名稱, 是否 continue-on-error)]"""
     if not raw:
         return []
     steps = json.loads(raw)
     info = step_info()
-    return [info.get(k, (k, False)) for k, v in steps.items() if (v or {}).get("outcome") == "failure"]
+    out = []
+    for k, v in steps.items():
+        if (v or {}).get("outcome") != "failure":
+            continue
+        if k in RETRIED and (steps.get(RETRIED[k]) or {}).get("outcome") in ("success", "failure"):
+            continue
+        out.append(info.get(k, (k, False)))
+    return out
 
 
 def stale_pages() -> tuple:
