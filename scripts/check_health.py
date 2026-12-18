@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import json
+from datetime import date, datetime, timedelta, timezone
 import os
 import re
 import sys
@@ -77,6 +78,29 @@ def step_info() -> dict:
     return out
 
 
+# 不跟台股交易日走的資料，用日曆天判斷：(檔案, 取最新日期, 頁面, 最多幾天沒新資料)。
+# 總經是美國的資料，VIX、美債每個美股交易日都有，連假加時差最多落後四五天，超過 7 天就是停了
+# （2026-10 抓取那一步每天逾時、沿用舊檔，停了兩個多月才被發現）
+CALENDAR = [
+    ("macro.json", lambda d: d["vix"]["d"][-1], "總經（VIX）", 7),
+    ("macro.json", lambda d: d["us10y"]["d"][-1], "總經（美債殖利率）", 7),
+]
+
+
+def calendar_stale(today: str) -> list:
+    out = []
+    for path, get, label, limit in CALENDAR:
+        try:
+            last = get(twse.read_json(twse.DATA_DIR / path))
+        except Exception as err:
+            out.append(f"{label}（{path} 讀不到：{type(err).__name__}）")
+            continue
+        age = (date.fromisoformat(today) - date.fromisoformat(last)).days
+        if age > limit:
+            out.append(f"{label}停在 {last}（{age} 天前）")
+    return out
+
+
 # 第一次嘗試 id → 重試那步的 id（daily.yml 的發佈網站）。有重試就只看重試的結果：
 # 成功就不算異常，失敗就只列重試那一步，不把同一件事列兩次
 RETRIED = {"deployment_1": "deployment"}
@@ -120,6 +144,8 @@ def main() -> int:
     args = ap.parse_args()
     fails = failed_steps(os.environ.get("STEPS", ""))
     ref, stale = stale_pages()
+    today = datetime.now(timezone(timedelta(hours=8))).date().isoformat()
+    stale += calendar_stale(today)
     if not fails and not stale:
         print(f"排程健康：沒有失敗的步驟，各頁資料都到 {ref}")
         return 0
