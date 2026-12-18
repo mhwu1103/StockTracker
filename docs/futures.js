@@ -26,52 +26,26 @@ const dir = (v) => (v > 0 ? 'up' : v < 0 ? 'down' : 'flat');
 const md = (d) => (d ? `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}` : '');
 
 /**
- * 折線圖：同一條時間軸（data.d）上的幾條線。zero 時畫零軸。每個交易日一塊透明 rect 帶 <title>，滑過去看數字。
+ * 折線圖：同一條時間軸（data.d）上的幾條線，用 lwc.js（TradingView Lightweight Charts）畫：
+ * 可以拖曳、縮放，十字線移到哪一天，左上角就列出那天的數字。
+ * zero 時畫零軸；只有一條線又有零軸的，零軸以上紅、以下綠（跟上面數字的顏色同一套）。
  * 單位不同的東西不擠在同一張（一張圖一個 y 軸），要對照就上下兩張對齊。
  */
-function lineChart(lines, { zero = false, height = 130, label = '', unit = '' } = {}) {
-  const d = state.data.d;
-  const W = 600;
-  const H = height + 10;
-  const pad = 5;
+const LINE_COLORS = {
+  'fut-line--main': { color: '--text' },
+  'fut-line--up': { color: '--side', dash: true, thin: true },
+  'fut-line--down': { color: '--star3', dash: true, thin: true },
+};
+
+function lineChart(lines, { zero = false, unit = '' } = {}) {
   const all = lines.flatMap((l) => l.data).filter((v) => v !== null && v !== undefined);
   if (!all.length) return '<p class="hint">還沒有資料。</p>';
-  let lo = Math.min(...all);
-  let hi = Math.max(...all);
-  if (zero) { lo = Math.min(lo, 0); hi = Math.max(hi, 0); }
-  const n = d.length;
-  const x = (k) => pad + (k / Math.max(1, n - 1)) * (W - pad * 2);
-  const y = (v) => pad + (1 - (v - lo) / (hi - lo || 1)) * (H - pad * 2);
-  const path = (data) => {
-    const segs = [];
-    let cur = [];
-    data.forEach((v, k) => {
-      if (v === null || v === undefined) { if (cur.length) segs.push(cur); cur = []; return; }
-      cur.push(`${x(k).toFixed(1)},${y(v).toFixed(1)}`);
-    });
-    if (cur.length) segs.push(cur);
-    return segs;
-  };
-  const polys = lines.map((l) => path(l.data).map((sg) => `<polyline class="fut-line ${l.cls}" points="${sg.join(' ')}"/>`).join('')).join('');
-  const ticks = [];
-  let lastM = '';
-  d.forEach((day, k) => {
-    const m = day.slice(0, 7);
-    if (m === lastM) return;
-    lastM = m;
-    if (Number(day.slice(5, 7)) % 2 === 1) ticks.push(`<span style="left:${(x(k) / W) * 100}%">${day.slice(2, 4)}/${Number(day.slice(5, 7))}</span>`);
+  const baseline = zero && lines.length === 1;
+  return LWChart.slot({
+    dates: state.data.d, zero, suffix: unit, digits: lines[0].digits || 0,
+    series: lines.map((l) => ({ ...LINE_COLORS[l.cls], label: l.label, data: l.data, digits: l.digits || 0,
+      ...(baseline ? { kind: 'baseline', signed: true } : {}) })),
   });
-  const hits = d.map((day, k) => `<rect x="${(x(k) - W / n / 2).toFixed(1)}" y="0" width="${(W / n).toFixed(2)}" height="${H}"><title>${day}${
-    lines.map((l) => `　${l.label} ${l.data[k] === null || l.data[k] === undefined ? '—' : fmt(l.data[k], l.digits || 0)}${unit}`).join('')}</title></rect>`).join('');
-  return `<figure class="cyc-chart fut-chart">
-    <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="${esc(label)}" style="height:${height}px">
-      ${zero ? `<line class="cyc-chart__zero" x1="0" x2="${W}" y1="${y(0).toFixed(1)}" y2="${y(0).toFixed(1)}"/>` : ''}
-      ${polys}<g class="fut-hit">${hits}</g>
-    </svg>
-    <div class="cyc-chart__years">${ticks.join('')}</div>
-    <div class="cyc-chart__range">上 ${fmt(hi, lines[0].digits || 0)}　下 ${fmt(lo, lines[0].digits || 0)}</div>
-  </figure>
-  ${lines.length > 1 ? `<p class="gy-keys">${lines.map((l) => `<span class="cyc-key fut-key ${l.cls}">${esc(l.label)}</span>`).join('')}</p>` : ''}`;
 }
 
 function verdict(v) {
@@ -231,6 +205,7 @@ function render() {
   const D = state.data;
   $('#meta').textContent = `資料 ${D.asof} · 外資約當大台 ${signed(D.net.now)} 口${D.net.fast ? ' · ⚠ 外資空單加速' : ''}${D.retail.hot ? ' · ⚠ 散戶偏多' : ''}${D.fopt.bear ? ' · ⚠ 外資選擇權偏空' : ''}`;
   $('#view').innerHTML = wallCard(D) + netCard(D) + foptCard(D) + pnlCard(D) + retailCard(D) + largeCard(D) + pcCard(D) + basisCard(D);
+  LWChart.mount($('#view'));
 }
 
 async function main() {
