@@ -119,20 +119,28 @@
     return t.toISOString().slice(0, 10);
   }
 
-  /** 下一個交易日的估計：處置公告的起始日最準；沒有的話取下一個週一到週五 */
+  /**
+   * 下一個交易日：今天公告的處置起始日、C 訊號的處置起始日都是交易所排好的，最準；
+   * 兩個都沒有就取下一個週一到週五——這個不知道國定假日，所以回傳時標 sure: false，
+   * 用到它的地方（C 的處置結束日）要自己留餘地。
+   */
   function nextTradeDay(latest, disposal, strategy) {
     const fromDisp = disposal && disposal.asof === latest && disposal.today && disposal.today[0];
-    if (fromDisp && fromDisp.from) return fromDisp.from;
+    if (fromDisp && fromDisp.from) return { d: fromDisp.from, sure: true };
     const sigC = strategy && strategy.c && strategy.c.signals && strategy.c.signals[0];
-    if (sigC && sigC.fr && sigC.fr > latest) return sigC.fr;
+    if (sigC && sigC.fr && sigC.fr > latest) return { d: sigC.fr, sure: true };
     let d = addDays(latest, 1);
     for (let k = 0; k < 7; k += 1) {
       const wd = new Date(`${d}T00:00:00Z`).getUTCDay();
       if (wd !== 0 && wd !== 6) break;
       d = addDays(d, 1);
     }
-    return d;
+    return { d, sure: false };
   }
+
+  // 下一個交易日是估的時候，處置結束日落在這幾個日曆日內、又是最近要結束的那一批，
+  // 就帶日期列出來（中間的平日可能休市，那天其實就是明天）。春節最長休九天左右
+  const UNSURE_DAYS = 10;
 
   const card = (key, title, sub, href) => `<section class="card today-card" id="tc-${key}">
     <h2>${title}${sub ? ` <small>${sub}</small>` : ''}${href ? `<a class="today-all" href="${href}">看全部 →</a>` : ''}</h2>
@@ -232,7 +240,8 @@
   // ------------------------------------------------------------------------
   // 明天要做的事（三套策略合併）
   // ------------------------------------------------------------------------
-  function paintActions(box, strategy, nextDay) {
+  function paintActions(box, strategy, next, latest) {
+    const nextDay = next.d;
     if (!strategy) {
       box.innerHTML = none();
       return;
@@ -261,8 +270,18 @@
       }
 
       // 賣出：A、B 抱滿 20 天的明天開盤賣；C 處置最後一天收盤賣（收盤跌停沒賣掉的隔天開盤賣）
+      // 下一個交易日是估的：最近一批處置結束日若在 UNSURE_DAYS 天內，帶日期列出來，免得
+      // 估的那個平日其實休市、真正的明天就是處置最後一天，卻因為 to > nextDay 被漏掉
+      const soonest = C && !next.sure
+        ? held.map((h) => h.to).filter((t) => t && t > nextDay && t <= addDays(latest, UNSURE_DAYS)).sort()[0]
+        : null;
       const why = (h) => {
-        if (C) return h.sell === 'open' ? '開盤賣：昨天跌停沒賣掉' : h.to && h.to <= nextDay ? '處置結束，收盤賣' : '';
+        if (C) {
+          if (h.sell === 'open') return '開盤賣：昨天跌停沒賣掉';
+          if (h.to && h.to <= nextDay) return '處置結束，收盤賣';
+          if (soonest && h.to === soonest) return `${md(h.to)} 處置結束，那天收盤賣；中間若休市就是明天`;
+          return '';
+        }
         return h.left !== undefined && h.left <= 1 ? `抱滿 ${(d.rule && d.rule.hold) || 20} 天，開盤賣` : '';
       };
       // 同一個理由的併成一句，手機上才不會一檔佔一行
@@ -290,10 +309,11 @@
 
   /** rule.js judge() 的最小版：只回「有事」的那兩種（該出場、長線左側買點），其餘回 null */
   function posAlert(p, row, level) {
+    // 大盤那一條只看 taiex.json，rule.json 讀不到也要照判
+    if (level === 3 && p.school !== 'core') return { tone: 'stop', say: '大盤跌破季線：清空' };
     if (!row) return null;
     // rule.json 的欄位順序：name, close, chg, ma10, ma20, ma60, ma240, ...（rule.js 的 FIELDS）
     const close = row[1];
-    if (level === 3 && p.school !== 'core') return { tone: 'stop', say: '大盤跌破季線：清空' };
     if (p.school === 'short' || p.school === 'mid') {
       const line = row[p.school === 'short' ? 3 : 4];
       if (line !== null && line !== undefined && close < line) {
@@ -398,11 +418,15 @@
     const quiet = items.length - busy.length;
     const order = (x) => (x.tags.some((t) => t.tone === 'stop') ? 0 : x.held ? 1 : 2);
     busy.sort((a, b) => order(a) - order(b));
-    box.innerHTML = `${busy.map((x) => `<div class="today-mine">
-        <span class="today-mine__who">${stockLink(x.code, x.name)}<small>${esc(x.code)}${x.held ? ' · 持股' : ' · 自選'}</small></span>
+    // 持股的出場線要 rule.json 的均線；讀不到就明講，不要讓持股混進「沒事」裡報平安
+    const noRule = pos.length && !(rule && rule.stocks)
+      ? `<p class="note rule-bad">紀律頁的均線資料讀不到，持股 ${pos.length} 檔的出場線這次沒有判定（大盤溫控照判），請到
+        <a class="accent" href="rule.html">趨勢紀律</a>看。</p>` : '';
+    box.innerHTML = `${noRule}${busy.map((x) => `<div class="today-mine">
+        <span class="today-mine__who">${stockLink(x.code, x.name)}<small>${x.name === x.code ? '' : `${esc(x.code)} · `}${x.held ? '持股' : '自選'}</small></span>
         <span class="today-mine__tags">${x.tags.map((t) => `<span class="today-tag is-${t.tone}">${esc(t.text)}</span>`).join('')}</span>
       </div>`).join('')}
-      <p class="note">${busy.length ? (quiet ? `其餘 ${quiet} 檔沒事。` : '') : `持股與自選 ${items.length} 檔今天都沒事。`}
+      <p class="note">${busy.length ? (quiet ? `其餘 ${quiet} 檔沒事。` : '') : `持股與自選 ${items.length} 檔今天${noRule ? '沒有其他事' : '都沒事'}。`}
         「有事」是：跌破自己門派的出場線、土洋同買／同賣／對作、法人力道 ${FORCE_HIT} 倍以上、
         近 ${FRESH_DAYS} 個交易日公布營收或財報、明天開始處置、${AHEAD_DAYS} 天內除權息或法說。</p>`;
   }
@@ -541,7 +565,8 @@
     view.innerHTML = `<div class="today">
       <div class="today-fresh">
         <span>資料日 <b>${md(latest)}</b> 收盤${up ? ` · 更新 ${esc(updated)}` : ''}${
-          stale >= STALE_DAYS ? ` · <b class="rule-bad">已 ${stale} 天沒有更新</b>` : ''}</span>
+          stale >= STALE_DAYS ? ` · <b class="rule-bad">已 ${stale} 天沒有更新</b>` : ''}${
+          state.date !== latest ? ` · <b class="rule-bad">本頁固定看最新一天，不跟頁首選的 ${md(state.date)}</b>` : ''}</span>
         <span class="today-home" title="沒帶網址進站時先到哪一頁">首頁
           ${HOME_OPTS.map((o) => `<button type="button" class="pill ${o.value === home ? 'active' : ''}" data-home="${o.value}">${o.label}</button>`).join('')}
         </span>
@@ -587,17 +612,24 @@
         .then(([s, t, f]) => guard(boxes.state, () => paintState(boxes.state, latest, s, t, f)))
         .catch(fail(boxes.state)),
       Promise.all([P.strategy, P.disposal])
-        .then(([s, d]) => guard(boxes.act, () => paintActions(boxes.act, s, nextTradeDay(latest, d, s))))
+        .then(([s, d]) => guard(boxes.act, () => paintActions(boxes.act, s, nextTradeDay(latest, d, s), latest)))
         .catch(fail(boxes.act)),
       P.disposal.then((d) => guard(boxes.disp, () => paintDisposal(boxes.disp, d, latest))).catch(fail(boxes.disp)),
       paintMoving(boxes.move, latest).catch(fail(boxes.move)),
       P.cross.then((c) => guard(boxes.world, () => paintWorld(boxes.world, c))).catch(fail(boxes.world)),
       Promise.all([P.strategy, P.disposal, P.taiex])
         .then(([s, d, t]) => paintMine(boxes.mine,
-          { latest, nextDay: nextTradeDay(latest, d, s), disposal: d, taiex: t }))
+          { latest, nextDay: nextTradeDay(latest, d, s).d, disposal: d, taiex: t }))
         .catch(fail(boxes.mine)),
     ];
-    await Promise.all(jobs);
+    /*
+     * 不等這些區塊。每一塊有自己的「載入中…」，錯誤也都各自接住了（fail）；要是在這裡
+     * await，app.js 的 render() 會等到最慢的那一塊（有自選時的 events／營收／rule.json，
+     * 行動網路上要多好幾秒）才拿掉 #view 的 .loading 與跑 paintChrome——大盤狀態與明天
+     * 要做的事早就畫好了，整頁卻還是半透明。回傳後 render() 若再跑一次（換日期、換頁），
+     * 舊的區塊已經離開畫面，guard／isConnected 會讓它們什麼都不做。
+     */
+    Promise.all(jobs).catch(() => {});
   }
 
   window.renderToday = renderToday;
