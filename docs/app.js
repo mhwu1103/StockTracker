@@ -36,9 +36,10 @@ const KLINE_INDS = [
   { value: 'macd', label: 'MACD' },
   { value: 'kd', label: 'KD' },
   { value: 'rsi', label: 'RSI' },
+  { value: 'margin', label: '融資券' },
 ];
 const KLINE_IND_KEY = 'stocktracker.klineind';
-const IND_WARMUP = { macd: 60, kd: 20, rsi: 60 };
+const IND_WARMUP = { macd: 60, kd: 20, rsi: 60, margin: 1 };
 const IND_COLORS = { a: '#f79009', b: '#2f6fed', c: '#7b61ff' };
 
 // K 線要往前多抓幾個月當均線的暖身。60 日線約需三個月，湊不齊的那幾天就空著。
@@ -3119,6 +3120,13 @@ function klineIndicator(type, series, factors = {}) {
       k = (2 * k + rsv) / 3; d = (2 * d + k) / 3;
       if (i + 1 >= warm) { out.a[i] = k; out.b[i] = d; }
     });
+  } else if (type === 'margin') {
+    // factors 這時候是 { 日期: [融資, 融券, 借券] }（loadMarginStock），沒有那天就是空著
+    series.forEach((r, i) => {
+      const m = factors[r.date];
+      if (!m) return;
+      [out.a[i], out.b[i], out.c[i]] = [m[0], m[1], m[2] ?? null];
+    });
   } else if (type === 'rsi') {
     const N = 14;
     let u = 0; let dn = 0; let cnt = 0;
@@ -3257,8 +3265,9 @@ function drawCandles(LWC, box, series, offset = 0, extras = []) {
     ind = { type: indX.type, v };
     const pane = chart.panes().length;
     const pts = (arr) => candles.flatMap((r, j) => (arr[j] === null ? [] : [{ time: r.date, value: arr[j] }]));
-    const line = (arr, color) => chart.addSeries(LWC.LineSeries, {
+    const line = (arr, color, scale) => chart.addSeries(LWC.LineSeries, {
       color, lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false,
+      ...(scale ? { priceScaleId: scale } : {}),
     }, pane).setData(pts(arr));
     if (ind.type === 'macd') {
       const osc = chart.addSeries(LWC.HistogramSeries, { priceLineVisible: false, lastValueVisible: false }, pane);
@@ -3268,10 +3277,20 @@ function drawCandles(LWC, box, series, offset = 0, extras = []) {
       const prevPaint = repaint;
       repaint = (t) => { if (prevPaint) prevPaint(t); paintOsc(t); };
     }
-    line(v.a, IND_COLORS.a);
-    if (ind.type !== 'rsi') line(v.b, IND_COLORS.b);
+    if (ind.type === 'margin') {
+      // 融資在右邊的刻度；融券、借券通常小一兩個量級，各自一把看不見的刻度，只看形狀，數字看說明列
+      line(v.a, IND_COLORS.a);
+      line(v.b, IND_COLORS.b, 'short');
+      if (v.c.some((x) => x !== null)) line(v.c, IND_COLORS.c, 'borrow');
+      ['short', 'borrow'].forEach((id) => {
+        try { chart.panes()[pane].priceScale(id).applyOptions({ visible: false }); } catch (err) { /* 沒有那一條 */ }
+      });
+    } else {
+      line(v.a, IND_COLORS.a);
+      if (ind.type !== 'rsi') line(v.b, IND_COLORS.b);
+    }
     // 參考線：KD 的 80／20、RSI 的 70／50／30（RSI 分頁看的就是這三條）
-    const guides = { kd: [80, 20], rsi: [70, 50, 30], macd: [] }[ind.type];
+    const guides = { kd: [80, 20], rsi: [70, 50, 30], macd: [], margin: [] }[ind.type];
     if (guides.length) {
       const host = chart.panes()[pane].getSeries()[0];
       guides.forEach((g) => host.createPriceLine({ price: g, color: theme.text, lineWidth: 1,
@@ -3316,6 +3335,13 @@ function drawCandles(LWC, box, series, offset = 0, extras = []) {
         macd: () => `${span(IND_COLORS.a, `DIF ${f(a[k])}`)}${span(IND_COLORS.b, `DEA ${f(b[k])}`)}柱 ${f(c[k])}`,
         kd: () => `${span(IND_COLORS.a, `K ${f(a[k])}`)}${span(IND_COLORS.b, `D ${f(b[k])}`)}`,
         rsi: () => span(IND_COLORS.a, `RSI14 ${f(a[k])}`),
+        margin: () => {
+          const lots = (x) => (x === null ? '—' : `${num(x, 0)} 張`);
+          const prev = k > 0 ? a[k - 1] : null;
+          const chg = a[k] === null || prev === null ? '' : `（${a[k] - prev > 0 ? '+' : ''}${num(a[k] - prev, 0)}）`;
+          return `${span(IND_COLORS.a, `融資 ${lots(a[k])}${chg}`)}${span(IND_COLORS.b, `融券 ${lots(b[k])}`)}`
+            + (c[k] === null ? '' : span(IND_COLORS.c, `借券賣出 ${lots(c[k])}`));
+        },
       }[ind.type]();
       return `<div class="kline-legend__ma">${body}</div>`;
     };
@@ -3397,6 +3423,28 @@ const S_CLOSE = 3;
 // 三邊在圖上的顏色。與買超頁的 chip 沒有共用色票（那裡靠紅綠表示買賣方向），
 // 這裡三條並排，要的是彼此分得開。
 const INSTI_COLORS = { fo: '#2f6fed', tr: '#7b61ff', de: '#e8912d' };
+
+/**
+ * 個股融資券：margin/stock/<代號>.json 只存起始日與每天的數字，日期對 margin.json 的 d。
+ * 回傳 { 日期: [融資, 融券, 借券?] }；這一檔兩年內沒有任何餘額就是 404，當成空的。
+ */
+const marginStockCache = new Map();
+function loadMarginStock(code) {
+  if (!marginStockCache.has(code)) {
+    marginStockCache.set(code, Promise.all([
+      yearFile(`${DATA}/margin.json`),
+      getJSON(`${DATA}/margin/stock/${code}.json`).catch(() => null),
+    ]).then(([all, one]) => {
+      const out = {};
+      if (!all || !one) return out;
+      const at = all.d.indexOf(one.from);
+      if (at < 0) return out;
+      one.v.forEach((row, i) => { if (row && all.d[at + i]) out[all.d[at + i]] = row; });
+      return out;
+    }));
+  }
+  return marginStockCache.get(code);
+}
 
 function loadInstiStock(code) {
   if (!state.instiStock.has(code)) {
@@ -3773,6 +3821,8 @@ async function renderStock(view, code) {
            三邊都不到 0.05 億的日子沒有柱子。
            上面的按鈕可以在最下面再加一格技術指標：MACD（12／26／9）與 RSI（14 日、扣掉除權息的跳空）
            跟「MACD」「RSI」兩個選股分頁同一套算法；KD 是 9／3／3。都要累積夠天數才開始畫。
+           融資券那一格：融資餘額看右邊的刻度，融券與借券賣出差了一兩個量級，只畫形狀，數字看左上角；
+           資料只有最近兩年，借券賣出 2024-10 起才有。
            價格沒有還原權值，除權息當天的跳空是真的跳空，不是資料錯。</p>
            ${avgPrice === null ? '' : `<p class="note">那條虛線是<b>${esc(avgLabel)}</b>
            ${num(avgPrice, 2)}：${avgDaysText}外資
@@ -3827,7 +3877,8 @@ async function renderStock(view, code) {
       const box = $('#c-kline');
       let handle = null;
       // 換指標只重畫這一張，拖曳縮放到哪裡就留在哪裡
-      state.klineRedraw = () => {
+      state.klineRedraw = async () => {
+        const factors = state.klineInd === 'margin' ? await loadMarginStock(code) : events.factors;
         const range = handle && handle.chart.timeScale().getVisibleLogicalRange();
         if (handle) {
           handle.destroy();
@@ -3838,11 +3889,11 @@ async function renderStock(view, code) {
           ...(avgPrice === null ? [] : [{ kind: 'level', price: avgPrice, label: avgLabel, color: INSTI_COLORS.fo }]),
           { kind: 'events', ...events },
           ...(insti.length ? [{ kind: 'insti', rows: insti }] : []),
-          { kind: 'ind', type: state.klineInd, factors: events.factors },
+          { kind: 'ind', type: state.klineInd, factors },
         ]);
         if (range) handle.chart.timeScale().setVisibleLogicalRange(range);
       };
-      state.klineRedraw();
+      await state.klineRedraw();
     }
     const Chart = await loadChartJs();
     if (insti.length) {
