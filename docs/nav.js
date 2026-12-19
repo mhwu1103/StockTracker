@@ -31,6 +31,9 @@ window.StockNav = (function () {
    * 這支 SPA 裡）；其餘都是 hash 路由。
    */
   const NAV = [
+    // 首頁「今天」（today.js）。不在任何一組裡的話，groupOf 會退回「排行」，
+    // 把 #/today 記成排行組的上一頁，之後點「排行」反而被帶到今天頁
+    { key: 'today', label: '今天', views: [{ v: 'today', label: '今天' }] },
     { key: 'rank', label: '排行', views: [
       { v: 'rank', label: '排行' }, { v: 'streak', label: '站穩' },
       { v: 'moves', label: '異動' }, { v: 'entry', label: '後續' },
@@ -92,7 +95,9 @@ window.StockNav = (function () {
 
   const navLast = loadNavLast();
 
-  const groupOf = (view) => NAV.find((g) => g.views.some((t) => t.v === view)) || NAV[0];
+  // 認不得的路由 app.js 會畫成交值排行，所以退回的也是排行那一組
+  const groupOf = (view) => NAV.find((g) => g.views.some((t) => t.v === view))
+    || NAV.find((g) => g.key === 'rank');
 
   /** 畫兩層導覽。在 render() 的最前面呼叫：載入中也要看得到自己在哪一頁。 */
   function paintNav(view) {
@@ -133,7 +138,15 @@ window.StockNav = (function () {
     }).join('');
   }
 
-  const viewFromHash = () => location.hash.replace(/^#\/?/, '').split('?')[0].split('/')[0] || 'rank';
+  // 沒帶 hash 時跟 app.js 的 parseHash 一樣看首頁設定（stocktracker.home），預設是今天
+  const homeView = () => {
+    try {
+      return localStorage.getItem('stocktracker.home') === 'rank' ? 'rank' : 'today';
+    } catch (err) {
+      return 'today';
+    }
+  };
+  const viewFromHash = () => location.hash.replace(/^#\/?/, '').split('?')[0].split('/')[0] || homeView();
 
   paintNav(standalone || viewFromHash());
 
