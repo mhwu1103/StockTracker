@@ -306,17 +306,19 @@ window.StockNav = (function () {
   let names = null;       // [[代號, 名稱], ...]
   let loading = null;
   // 名單讀不到（離線、industry.json 壞了）。不標的話清單會一直寫「載入中…」，看起來像當掉；
-  // 標了就改說讀不到、照樣讓人輸入代號按 Enter 前往。下次聚焦會再試一次。
+  // 標了就改說讀不到、照樣讓人輸入代號按 Enter 前往。
+  // 失敗後只在下一次聚焦（retry）時重試：打字、按 Enter 不再重抓，不然離線時每打一個字
+  // 就多一筆失敗的請求。
   let failed = false;
 
-  function loadNames() {
+  function loadNames(retry) {
     if (names) return Promise.resolve(names);
-    if (!loading) {
-      loading = fetch('data/industry.json')
-        .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
-        .then((d) => { names = Object.entries((d && d.names) || {}); failed = false; return names; })
-        .catch(() => { loading = null; names = null; failed = true; return []; });
-    }
+    if (loading) return loading;
+    if (failed && !retry) return Promise.resolve([]);
+    loading = fetch('data/industry.json')
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
+      .then((d) => { names = Object.entries((d && d.names) || {}); failed = false; return names; })
+      .catch(() => { loading = null; names = null; failed = true; return []; });
     return loading;
   }
 
@@ -416,7 +418,7 @@ window.StockNav = (function () {
   }
 
   input.addEventListener('focus', () => {
-    loadNames().then(() => { if (input.value.trim()) refresh(); });
+    loadNames(true).then(() => { if (input.value.trim()) refresh(); });
   });
   input.addEventListener('input', () => {
     if (names) refresh();
@@ -517,7 +519,7 @@ window.StockNav = (function () {
     menu.innerHTML = `<p class="app-more__site">台股儀表板</p>
       <button type="button" class="app-more__row" data-more="theme" role="switch" aria-checked="false">
         <span>暗色模式</span><b class="app-more__val"></b></button>
-      ${scope ? `<label class="app-more__row"><span>${esc(scope.getAttribute('aria-label') || '範圍')}</span>
+      ${scope ? `<label class="app-more__row app-more__row--scope"><span>${esc(scope.getAttribute('aria-label') || '範圍')}</span>
         <select class="app-more__scope"></select></label>` : ''}`;
     bar.appendChild(menu);
 

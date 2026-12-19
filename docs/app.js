@@ -1395,8 +1395,10 @@ const RESEARCH_LOG = [
     say: '前段 +109%、後段 +232%（0050 +52%／+143%）；0050 跌破 120 日線停手。2024 輸 8 點。' },
   { d: '2026-10-14', v: 'ok', t: 'RSI 是反轉還是動能', href: '#/rsi',
     say: '教科書推翻：跌破 30、從 30 下回升都是弱勢延續（20 日 −0.84%～−0.96%）。頁面不寫超買超賣。' },
-  { d: '2026-10-11', v: 'ok', t: 'MK 的營收×股價假說', href: 'gooaye.html', tab: 'gooayeRules',
-    say: '營收創新高＋年增 >20%，次月 11 日才進場，20 日仍 +2.98%（t 8.9），2022 也是正的。' },
+  { d: '2026-10-11', v: 'ok', t: 'MK 的價格類假說（日頻）', href: 'gooaye.html', tab: 'gooayeRules',
+    say: '營收創新高＋年增 >20%，次月 11 日才進場，20 日仍 +2.98%（t 8.9）；整理後突破、不抄底創新低、強勢股破季線先閃都成立，投信方向沒有預測力。' },
+  { d: '2026-10-11', v: 'ok', t: 'MK 的營收×股價假說（月頻）', href: 'gooaye.html', tab: 'gooayeRules',
+    say: '創 12 個月新高＋年增連 2 月加速，下個月 +2.37%（t 3.0），每年都正；「營收創高是尾聲」「利多不漲是警訊」都推翻。' },
   { d: '2026-10-05', v: 'ok', t: '5 年訊號總表', href: '#/sector',
     say: '四段都站得住的只有官方產業動能（5 日最強 3 產業 − 最弱 3 產業 20 日 +0.66%、t 2.2）；投信方向、MACD、爆量、站上 MA20 從來沒效。' },
   { d: '2026-10-05', v: 'ok', t: '價值頁（月頻）', href: 'value.html', tab: 'valueBt',
@@ -1420,10 +1422,10 @@ const RESEARCH_LOG = [
     say: '比「0050 跌破 120 日線」差，開關不換；三套策略「今天」的多空卡下面列作短線參考。' },
   { d: '2026-10-19', v: 'ref', t: '大盤兩條均線當多空開關',
     say: '20 日線、100 日線、兩條都破都沒比 120 日線好（後段：120 日線 +231%、20 日線 +146%），不換。' },
-  { d: '2026-10-18', v: 'ref', t: 'MK 的大盤規則（2000 起）', href: 'gooaye.html', tab: 'gooayeMarket',
-    say: '跌破季線出場：最大回落 −58% 降到 −26.5%，但年化 +8.98% → +7.72%。管風險，不是賺更多。' },
   { d: '2026-10-15', v: 'ref', t: '族群法人資金四象限', href: '#/instiflow',
     say: '加碼 − 減碼 20 日 +0.26%（t 2.4），比來回成本小；「剛進加碼」反而較差。描述圖，不是訊號。' },
+  { d: '2026-10-11', v: 'ref', t: 'MK 的大盤規則（2000 起）', href: 'gooaye.html', tab: 'gooayeMarket',
+    say: '跌破季線出場：最大回落 −58% 降到 −26.5%，但年化 +8.98% → +7.72%。管風險，不是賺更多。' },
   { d: '2026-10-05', v: 'ref', t: '景氣頁：月曆與循環位置', href: 'cycle.html', tab: 'cycleSeason',
     say: '固定月曆不成立（+0.73%／月、t 0.92）；依營收循環位置換（轉正 − 退潮）3 個月 +4.01%（t 6.1）成立，還沒做成頁面。' },
 
@@ -1464,7 +1466,8 @@ function renderResearch(view) {
       <h2>研究 <small>歷史上這件事之後怎麼樣</small></h2>
       <p class="lede">這一組都是<b>回測過的結論</b>，不是今天的名單。照每一頁挑出來的股票，之後真的比較會漲嗎？
         多數答案是「沒有」或「只在多頭」，站得住的那幾條才變成三套策略與各頁的規則。</p>
-      <p class="note">不吃頂部的日期與範圍選單：這裡講的是整段歷史，不是某一天。</p>
+      <p class="note">這裡講的是整段歷史，不是某一天，所以這一頁沒有日期與範圍選單。
+        點帶分頁的連結（策略、價值、MK 規則…）會把那一頁切到對應的分頁，下次打開也停在那裡。</p>
     </section>
     <section class="card">
       <h2>網站上的研究 <small>點了到那一頁</small></h2>
@@ -1477,15 +1480,22 @@ function renderResearch(view) {
       ${log}
     </section>`;
 
-  // 點連結前把那一頁的分頁鍵設好；綁在這次畫出來的節點上，重畫時跟著換掉，不會疊
-  view.querySelectorAll('a[data-tab]').forEach((a) => a.addEventListener('click', () => {
+  // 點連結前把那一頁的分頁鍵設好；綁在這次畫出來的節點上，重畫時跟著換掉，不會疊。
+  // 寫進去的就是那一頁上次停的分頁——等於使用者到那頁自己按了那顆分頁鈕，之後照樣記著，
+  // 這是刻意的（那些頁沒有網址參數可帶分頁，又不能改它們的 js）。
+  // 中鍵開新分頁走的是 auxclick 不是 click，也要設，不然新分頁停在原本的分頁。
+  const setTab = (a) => {
     const keys = RESEARCH_TABS[a.dataset.tab] || {};
     try {
       Object.entries(keys).forEach(([k, v]) => localStorage.setItem(k, v));
     } catch (err) {
       /* 記不住就停在那一頁上次的分頁，連結照樣能去 */
     }
-  }));
+  };
+  view.querySelectorAll('a[data-tab]').forEach((a) => {
+    a.addEventListener('click', () => setTab(a));
+    a.addEventListener('auxclick', (e) => { if (e.button === 1) setTab(a); });
+  });
 }
 
 // --------------------------------------------------------------------------
@@ -9440,6 +9450,12 @@ function paintChrome() {
   banner.textContent = banner.hidden ? '' : `⚠ 最新資料只到 ${idx.latest}，已 ${stale} 天沒有更新`;
 }
 
+/**
+ * 不看頂部日期與範圍的頁：研究索引是手寫的靜態表，進榜後表現是整段歷史的彙總。
+ * render() 不替它們檢查「這個範圍這一天有沒有資料」，頁首也把日期與範圍選單收起來。
+ */
+const DATELESS_VIEWS = new Set(['research', 'entry']);
+
 /** 上一次畫的是哪一頁。用來分辨「換頁」與「同一頁換條件」，見 render()。 */
 let lastRouteKey = null;
 
@@ -9452,6 +9468,8 @@ async function render() {
   const view = $('#view');
   // 流向頁那兩張圖看的是面積，寬螢幕不跟其他分頁一樣限在 720px
   view.classList.toggle('wide', route.view === 'flow' || route.view === 'instiflow');
+  // 不吃日期與範圍的頁把頁首那兩個選單收起來，免得以為換日期有作用（CSS 的 .is-dateless）
+  document.body.classList.toggle('is-dateless', DATELESS_VIEWS.has(route.view));
 
   /*
    * 換頁要回到頂端，換篩選不要。
@@ -9486,8 +9504,8 @@ async function render() {
 
   try {
     // 某個範圍在某一天沒有資料時，直接講清楚，不要讓它變成一則 404 載入失敗。
-    // 研究頁是手寫的靜態索引、不吃日期與範圍，不擋。
-    if (route.view !== 'research' && !hasScopeData(state.date)) {
+    // 不吃日期與範圍的頁（DATELESS_VIEWS）不擋。
+    if (!DATELESS_VIEWS.has(route.view) && !hasScopeData(state.date)) {
       view.innerHTML = `<p class="hint">${scopeLabel()}在 ${state.date} 沒有資料。<br>請改選其他日期或範圍。</p>`;
       // 被合併的頁（異動、連買連賣…）這條路也要有頂上的切換列，不然沒資料的日子就切不回同一家的其他頁
       familyBar(view, route.view);

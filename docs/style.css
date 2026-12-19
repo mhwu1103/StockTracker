@@ -537,6 +537,12 @@ select, input, button {
   .app-more { display: none !important; }
 }
 
+/* 不吃日期與範圍的頁（研究、進榜後表現；app.js 的 DATELESS_VIEWS）：頁首與「⋯」裡的
+ * 日期、範圍選單收起來，免得以為換日期有作用。元素還在，綁好的事件不受影響。 */
+.is-dateless .app-bar__top > #scope-select,
+.is-dateless .app-bar__top > .date-nav,
+.is-dateless .app-more__row--scope { display: none; }
+
 /* ---------- 內容 ---------- */
 .view {
   max-width: 720px;
