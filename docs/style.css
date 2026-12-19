@@ -4018,3 +4018,24 @@ details.pair-note.explain[open] > summary > h2::after { transform: rotate(90deg)
   background: var(--bg); color: var(--text); font: inherit; }
 .stg-cap small { display: block; margin-top: 6px; }
 .stg-calc { white-space: nowrap; }
+
+/* 選股頁頂上的「歷史回測」 */
+.bt-strip > summary { cursor: pointer; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
+.bt-strip .bt-v { font-size: 12px; padding: 1px 6px; border-radius: 999px; background: var(--chip, rgba(127,127,127,.12)); white-space: nowrap; }
+.bt-strip .bt-v.is-up { color: var(--up); }
+.bt-strip .bt-v.is-down { color: var(--down); }
+.bt-strip .bt-v.is-flat { color: var(--muted); }
+.bt-table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 13px; }
+.bt-table th, .bt-table td { padding: 5px 6px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
+.bt-table th:first-child { text-align: left; white-space: normal; font-weight: 600; }
+.bt-table th small { display: block; font-weight: 400; color: var(--muted); }
+.bt-table td.bt-v { background: none; text-align: left; }
+.bt-pairs { margin: 8px 0 0; padding-left: 18px; font-size: 13px; }
+.bt-pairs li { margin: 4px 0; }
+.bt-strip .table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+@media (max-width: 767px) {
+  /* 手機：藏掉「贏中位數」與結論兩欄，訊號名稱才不會被擠成一字一行（結論在摘要列與多空對照裡有寫） */
+  .bt-table th:nth-child(4), .bt-table td:nth-child(4),
+  .bt-table th:nth-child(6), .bt-table td:nth-child(6) { display: none; }
+  .bt-table th:first-child { min-width: 9.5em; }
+}

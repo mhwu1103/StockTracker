@@ -9318,6 +9318,99 @@ function familyBarHTML(view) {
 }
 
 /** 補到這一頁最上面；同一頁重畫時已經有了就換掉，不疊兩排 */
+// --------------------------------------------------------------------------
+// 歷史回測：每個選股頁頂上一張收合的卡，寫這一頁的訊號過去 20 日跟同群比的結果
+//
+// 數字來自 scripts/backtest_signals.py --json（data/signal_stats.json，不在每日排程裡，手動更新）。
+// 有反向訊號的一律連多空對照一起列：法人單日買超或賣超 ≥0.3 億的股票不論方向都跑贏法人檔全體，
+// 只看一邊會把「這群股票本來就比較會漲」誤當成訊號的功勞（BACKTEST.md「方法」的多空對照）。
+// --------------------------------------------------------------------------
+const BT_VIEWS = {
+  rank: { rows: ['新進前 200', '成交值前 300 名全體（流動性基準）'] },
+  moves: { rows: ['新進前 200', '名次一天跳升 ≥100'] },
+  streak: { rows: ['新進前 200'] },
+  burst: { rows: ['爆量收紅（≥5千張、20 日量新高）', '爆量收紅（≥5千張、60 日量新高）', '爆量收黑（≥5千張、20 日量新高）'],
+    pairs: ['爆量收紅（≥5千張、20 日量新高） − 爆量收黑（≥5千張、20 日量新高）'] },
+  ma: { rows: ['四線全上（狀態）', '剛變四線全上', '站上 MA20', '站上 MA60', '剛變四線全下', '跌破 MA20'],
+    pairs: ['剛變四線全上 − 剛變四線全下', '站上 MA20 − 跌破 MA20'] },
+  macd: { rows: ['MACD 黃金交叉', 'MACD 零軸下黃金交叉', 'MACD 死亡交叉'], pairs: ['MACD 黃金交叉 − MACD 死亡交叉'] },
+  combo: { rows: ['四線全上（狀態）', 'MACD 黃金交叉', '爆量收紅（≥5千張、20 日量新高）', '站上 MA20'] },
+  insti: { rows: ['土洋同買（各 ≥0.3 億）', '投信買、外資賣（各 ≥0.3 億）', '土洋同賣（各 ≥0.3 億）'],
+    pairs: ['土洋同買（各 ≥0.3 億） − 土洋同賣（各 ≥0.3 億）'] },
+  instirank: { rows: ['外資買超 ≥0.3 億', '投信買超 ≥0.3 億', '投信買超 ≥1 億', '外資逆勢買超（買 ≥0.3 億、收黑）',
+    '外資賣超 ≥0.3 億', '投信賣超 ≥0.3 億'],
+  pairs: ['外資買超 ≥0.3 億 − 外資賣超 ≥0.3 億', '投信買超 ≥0.3 億 − 投信賣超 ≥0.3 億'] },
+  instirun: { rows: ['外資剛滿連買 5 天', '外資剛滿連賣 5 天'], pairs: ['外資剛滿連買 5 天 − 外資剛滿連賣 5 天'] },
+  radar: { rows: ['土洋同買（各 ≥0.3 億）', '外資力道 ≥3 倍（且 ≥0.3 億）', '外資逆勢買超（買 ≥0.3 億、收黑）'],
+    pairs: ['土洋同買（各 ≥0.3 億） − 土洋同賣（各 ≥0.3 億）'] },
+  holders: { rows: ['400 張大戶週增幅前 10%', '股東人數週減幅前 10%', '400 張大戶週減幅前 10%'] },
+  structure: { rows: ['回踩守住（k5）', '突破（k5）', '突破失敗（k5）', '破位（k5）', '反彈受阻（k5）', '破位失敗（k5）'],
+    pairs: ['突破（k5） − 破位（k5）', '回踩守住（k5） − 反彈受阻（k5）'] },
+  sector: { rows: ['5 日最強 3 個題材族群的成分股', '5 日最弱 3 個題材族群的成分股', '5 日最強 3 個官方產業的成分股'],
+    pairs: ['5 日最強 3 個題材族群的成分股 − 5 日最弱 3 個題材族群的成分股'] },
+};
+BT_VIEWS.flow = BT_VIEWS.sector;
+
+const BT_UNI = { all: '全市場普通股', top300: '成交值前 300 名', insti: '法人名單', elec: '電子股',
+  theme: '題材成分股', ind: '產業成分股' };
+
+let btStats = null;
+function loadSignalStats() {
+  if (!btStats) btStats = getJSON(`${DATA}/signal_stats.json`).catch(() => null);
+  return btStats;
+}
+
+/** 一個訊號的一句話結論：t 不到 2 就是看不出來，不管平均是正是負 */
+function btVerdict(r) {
+  if (Math.abs(r.t) < 2) return { cls: 'flat', text: '看不出效果' };
+  if (r.t <= -2) return { cls: 'down', text: '落後同群' };
+  return r.net > 0 ? { cls: 'up', text: '扣成本後仍贏' } : { cls: 'flat', text: '贏同群，但扣成本不賺' };
+}
+
+const btPct = (v) => `${v > 0 ? '+' : ''}${num(v, 2)}%`;
+
+function btStripHTML(stats, cfg) {
+  const rows = cfg.rows.map((n) => [n, stats.rows[n]]).filter(([, r]) => r);
+  if (!rows.length) return '';
+  const [n0, r0] = rows[0];
+  const v0 = btVerdict(r0);
+  const body = rows.map(([n, r]) => {
+    const v = btVerdict(r);
+    return `<tr><th>${esc(n)}<small>${esc(BT_UNI[r.uni] || r.uni)} · ${num(r.n, 0)} 筆</small></th>
+      <td class="${trend(r.m)}">${btPct(r.m)}</td><td class="${trend(r.net)}">${btPct(r.net)}</td>
+      <td>${r.hit}%</td><td>${num(r.t, 1)}</td><td class="bt-v is-${v.cls}">${v.text}</td></tr>`;
+  }).join('');
+  const pairs = (cfg.pairs || []).map((k) => [k, stats.pairs[k]]).filter(([, p]) => p).map(([k, p]) =>
+    `<li><b>${esc(k)}</b>：同一天兩邊相減 <span class="${trend(p.d)}">${btPct(p.d)}</span>（t ${num(p.t, 1)}，${p.days} 天）——
+      ${Math.abs(p.t) >= 2 ? '方向有分別' : '方向看不出分別，兩邊的漲跌主要是那一群股票本身'}</li>`).join('');
+  return `<details class="card bt-strip">
+    <summary><b>歷史回測</b> ${esc(n0)}：20 日扣成本 <span class="${trend(r0.net)}">${btPct(r0.net)}</span>
+      <span class="bt-v is-${v0.cls}">${v0.text}</span></summary>
+    <div class="table-wrap"><table class="bt-table"><thead><tr><th>訊號</th><th>20 日超額</th><th>扣成本</th>
+      <th>贏中位數</th><th>t</th><th></th></tr></thead><tbody>${body}</tbody></table></div>
+    ${pairs ? `<ul class="bt-pairs">${pairs}</ul>` : ''}
+    <p class="note">${esc(stats.from)}～${esc(stats.to)}。訊號隔天開盤進、第 20 個交易日收盤出（還原除權息），
+      減掉同一天同一群股票的平均；扣成本是再減 ${stats.cost}%（散戶來回）。t 以日為單位，不到 2 就當看不出來；
+      贏中位數 50% 是沒有鑑別力。完整的表與讀法在 BACKTEST.md，彙整在<a class="linky" href="#/research">研究</a>。</p>
+  </details>`;
+}
+
+/** render() 畫完之後補在切換列下面；資料是非同步的，回來時已經換頁就不插 */
+function btStrip(view, routeView) {
+  const cfg = BT_VIEWS[routeView];
+  view.querySelectorAll(':scope > .bt-strip').forEach((el) => el.remove());
+  if (!cfg) return;
+  const hash = location.hash;
+  loadSignalStats().then((stats) => {
+    if (!stats || location.hash !== hash || view.querySelector(':scope > .bt-strip')) return;
+    const html = btStripHTML(stats, cfg);
+    if (!html) return;
+    const tops = view.querySelectorAll(':scope > .family, :scope > .family__presets, :scope > .family__tip');
+    if (tops.length) tops[tops.length - 1].insertAdjacentHTML('afterend', html);
+    else view.insertAdjacentHTML('afterbegin', html);
+  });
+}
+
 function familyBar(view, routeView) {
   const html = familyBarHTML(routeView);
   view.querySelectorAll(':scope > .family, :scope > .family__presets, :scope > .family__tip').forEach((el) => el.remove());
@@ -9566,6 +9659,8 @@ async function render() {
     else if (route.view === 'grid') await renderWatchGrid(view);
     else await renderRank(view);
     familyBar(view, route.view);
+    // 個股頁（#/holders/代號、#/structure/代號）不放：那是一檔股票，不是一份選股清單
+    if (!route.arg) btStrip(view, route.view);
     paintChrome();
   } catch (err) {
     view.innerHTML = failBox(`載入失敗：${err.message}`,

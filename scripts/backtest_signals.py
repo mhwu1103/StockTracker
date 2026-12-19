@@ -1,6 +1,9 @@
 """回測：各分頁的訊號，之後 1／5／10／20 個交易日的超額報酬。
 
     python scripts/backtest_signals.py        只印出表格，不寫檔；結論整理在 BACKTEST.md
+    python scripts/backtest_signals.py --json 另外把 20 日的數字寫進 docs/data/signal_stats.json，
+                                              網站各選股頁頂上的「歷史回測」讀它。不在每日排程裡：
+                                              數字天天小動沒有意義，看要不要更新時手動跑一次再 commit
 
 進場＝訊號日隔天開盤（收盤後才知道訊號），出場＝第 h 個交易日收盤。
 超額＝個股報酬 − 同日同 h「同一群股票」的等權平均（UNIV：前 300 名、法人名單、
@@ -503,6 +506,7 @@ def day_means(events, h):
 
 print()
 print("多空對照（同日兩邊都有訊號的日子，買方平均 − 賣方平均）")
+pair_out = {}
 for a, b in PAIRS:
     cells = []
     for h in HZ_SHOW:
@@ -513,6 +517,29 @@ for a, b in PAIRS:
             continue
         sp = [ma[d] - mb[d] for d in ds]
         half = len(sp) // 2
+        if h == 20:
+            pair_out[f"{a} − {b}"] = {"d": round(st.mean(sp) * 100, 2), "t": round(nw_t(sp, h - 1), 1),
+                                      "days": len(ds)}
         cells.append(f"{h}d {st.mean(sp) * 100:+5.2f}% t{nw_t(sp, h - 1):+5.1f} "
                      f"[{st.mean(sp[:half]) * 100:+5.1f}/{st.mean(sp[half:]) * 100:+5.1f}] d{len(ds)}")
     print(f"{a} − {b}".ljust(44) + " | ".join(cells))
+
+
+# ---------------- 給網站的 20 日數字 ----------------
+if "--json" in sys.argv:
+    from datetime import datetime, timedelta, timezone
+    rows = {}
+    for r in res:
+        x = r["h"].get(20)
+        if not x:
+            continue
+        rows[r["name"]] = {"g": r["group"], "uni": r["uni"], "n": x["n"], "days": x["days"],
+                           "m": round(x["mean"], 2), "net": round(x["mean"] - COST, 2),
+                           "hit": round(x["hit"]), "t": round(x["t"], 1),
+                           "h1": round(x["h1"], 2), "h2": round(x["h2"], 2)}
+    out = {"updated": datetime.now(timezone(timedelta(hours=8))).isoformat(timespec="seconds"),
+           "from": dates[0], "to": dates[-1], "h": 20, "cost": COST, "rows": rows, "pairs": pair_out}
+    path = os.path.join(D, "signal_stats.json")
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(out, f, ensure_ascii=False, separators=(",", ":"))
+    print(f"\n已寫入 {os.path.relpath(path)}：{len(rows)} 個訊號、{len(pair_out)} 組多空對照")
