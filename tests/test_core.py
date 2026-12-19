@@ -19,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 
 import build_history as bh          # noqa: E402
 import build_rule                   # noqa: E402
+import fetch_broker as fb           # noqa: E402
 import notify_telegram as nt        # noqa: E402
 import structure                    # noqa: E402
 import twse                         # noqa: E402
@@ -282,3 +283,32 @@ def test_strategy_ledger_appends_and_flags_drift(tmp_path, monkeypatch):
     assert len(drift) == 1 and "2330" in drift[0]
     acc = json.loads((tmp_path / "ledger.json").read_text(encoding="utf-8"))["accounts"]["a"]
     assert acc["trades"][0]["r"] == 5.0
+
+
+# --------------------------------------------------------------------------- #
+# 券商分點：兩個網站的明細格式與「成交量對得上才算同一天」
+# --------------------------------------------------------------------------- #
+def test_broker_parse_twse_兩欄並排():
+    text = ('券商買賣股票成交價量資訊\r\n股票代碼,="2330"\r\n'
+            '序號,券商,價格,買進股數,賣出股數,,序號,券商,價格,買進股數,賣出股數\r\n'
+            '"1","1020合\u3000\u3000庫","100.00","2,000","0",,"2","1020合\u3000\u3000庫","101.00","1000","3000" \n'
+            '"3","9A00永豐金","100.50","0","500",,,,,, \n')
+    date_iso, rows = fb.parse_twse(text)
+    assert date_iso is None                     # 證交所的明細不寫日期
+    assert rows == [("1020", "合庫", 100.0, 2000.0, 0.0), ("1020", "合庫", 101.0, 1000.0, 3000.0),
+                    ("9A00", "永豐金", 100.5, 0.0, 500.0)]
+    agg, names = fb.aggregate(rows)
+    assert agg["1020"] == [3000, 3000, 2000 * 100 + 1000 * 101, 3000 * 101]
+    assert names == {"1020": "合庫", "9A00": "永豐金"}
+    assert fb.volume_matches(rows, 3.5)          # 買進加總 3,500 股＝3.5 張
+    assert not fb.volume_matches(rows, 40)
+
+
+def test_broker_parse_tpex_民國日期():
+    d = {"tables": [{"data": [["115年12月18日", "3105 穩懋", "1", "1", "1", "1", "1", "1", "1", "1"]]},
+                    {"data": [[1, "1020 合庫", "574", "1,100", "0"], [2, "1021 合庫台中", "578", "0", "1100"]]}]}
+    date_iso, rows = fb.parse_tpex(d)
+    assert date_iso == "2026-12-18"
+    assert rows == [("1020", "合庫", 574.0, 1100.0, 0.0), ("1021", "合庫台中", 578.0, 0.0, 1100.0)]
+    assert fb.parse_tpex({"tables": []}) == (None, [])
+

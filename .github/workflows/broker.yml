@@ -1,0 +1,65 @@
+name: 券商分點（自己電腦上的 runner）
+
+# 證交所的分點日報在 GitHub 的 runner 上抓不到（驗證碼從海外送出一律判錯，2026-12-19 實測），
+# 櫃買要有視窗的瀏覽器過 Turnstile，所以這個 job 跑在自己電腦上的 self-hosted runner（標籤 broker），
+# 安裝見 scripts/setup_broker_runner.ps1。兩邊官方都只給最近一個交易日，錯過就沒了。
+#
+# 每日更新成功之後接著跑（那時當天的收盤檔已經在 main 上，用來排順序、核對成交量）；
+# 電腦沒開的話 job 會排隊最多 24 小時，開機後補跑——如果那時網站已經換成下一個交易日，
+# fetch_broker.py 會因為成交量對不上而停下，不會寫進錯的日期。
+# 原始明細只存在那台電腦（BROKER_DIR），不 commit、不上傳：網站寫明資料不得逕自散布。
+
+on:
+  workflow_run:
+    workflows: ["每日更新成交值排行"]
+    types: [completed]
+    branches: [main]
+  schedule:
+    - cron: "0 13 * * 1-5"   # 台北 21:00 再補一次（每日更新被略過時）；已經抓完的會直接結束
+  workflow_dispatch:
+    inputs:
+      market:
+        description: "twse、tpex 或 both"
+        default: both
+
+permissions:
+  contents: read
+
+concurrency:
+  group: broker
+  cancel-in-progress: false
+
+jobs:
+  fetch:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: [self-hosted, broker]
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          sparse-checkout: |
+            scripts
+            docs/data/close
+      - name: 抓分點
+        shell: powershell
+        run: |
+          $market = '${{ github.event.inputs.market }}'
+          if (-not $market) { $market = 'both' }
+          & $env:BROKER_PY scripts/fetch_broker.py --market $market
+          exit $LASTEXITCODE
+      - name: 摘要
+        if: always()
+        shell: powershell
+        run: |
+          $dir = Get-ChildItem $env:BROKER_DIR -Directory | Sort-Object Name | Select-Object -Last 1
+          # 這一段不放中文：runner 寫出的暫存 .ps1 在 Windows PowerShell 5.1 不一定照 UTF-8 讀
+          "### broker $($dir.Name)" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+          foreach ($m in 'twse','tpex') {
+            $f = Join-Path $dir.FullName "$m.csv"
+            if (Test-Path $f) {
+              $codes = (Import-Csv $f | Select-Object -ExpandProperty code -Unique).Count
+              $done = Test-Path (Join-Path $dir.FullName "$m.done")
+              "- ${m}: $codes codes$(if ($done) { ', complete' } else { ', partial' })" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+            }
+          }

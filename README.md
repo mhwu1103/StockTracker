@@ -1797,6 +1797,26 @@ python scripts/build_holders.py
 手動觸發也一樣，要照跑就勾 force。想準時一點，可以用 Windows 工作排程器在平日 16:45 跑
 `scripts/trigger_daily.ps1`（註冊方式寫在檔頭）。
 
+## 券商分點（自己電腦上的 runner，選用）
+
+證交所與櫃買中心的「券商買賣日報」都只給最近一個交易日，所以要每天盤後抓下來累積。
+這一份**不在 GitHub 的 runner 上跑**：證交所的驗證碼從海外送出一律被判錯（2026-12-19 實測，
+同一支程式本機 20 檔過 18 檔、runner 0 檔），櫃買則要有視窗的瀏覽器才過得了 Turnstile。
+做法是把自己的電腦掛成只跑這件事的 self-hosted runner：
+
+    powershell -ExecutionPolicy Bypass -File scripts\setup_broker_runner.ps1
+
+裝好之後，每日更新成功時 `.github/workflows/broker.yml` 會在這台電腦執行
+`scripts/fetch_broker.py`（上市約 1,370 檔、上櫃約 900 檔，限流下一檔 2～4 秒，全部約 1.5～2 小時；
+成交量大的先抓，中斷後重跑會接著抓）。電腦沒開的話 job 排隊最多 24 小時；開機時網站若已換成下一天，
+明細的買進股數加總會對不上收盤檔的成交量，程式就停下，不會寫進錯的日期。
+
+**原始明細不進 repo、不上傳**：兩個網站都寫明資料不得逕自散布，所以只存在那台電腦的
+`BROKER_DIR`（預設 `C:\Workspace\StockTracker-archive\broker\<日期>\twse.csv`、`tpex.csv`，
+每列 `code,broker,buy_sh,sell_sh,buy_amt,sell_amt`）。網站之後若要用，只放自己算出來的訊號。
+repo 是公開的，安裝腳本會把「外部貢獻者的 PR 要先核准才跑 workflow」設成所有外部貢獻者，
+避免陌生人的 PR 在這台電腦上執行程式。移除：同一支腳本加 `-Uninstall`。
+
 ## Telegram 每日推播（選用）
 
 每個交易日收盤後推播當日新進榜、連續進榜 2／3／5 天的清單，以及**籌碼異動**
