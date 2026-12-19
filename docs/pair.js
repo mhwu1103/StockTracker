@@ -381,8 +381,8 @@ function table(groups) {
  * 寫成兩段連續的散文，要找「橫條是什麼意思」得整段讀過去。
  */
 function howToRead(groups) {
-  return `<div class="pair-note">
-    <h2>怎麼讀</h2>
+  return `<details class="pair-note explain">
+    <summary><h2>怎麼讀</h2></summary>
     <ul>
       <li><b>收盤</b>是股價不是百分比——兩邊的幣別不一樣，不能互相比較。
         右邊四欄才是漲跌幅 %。</li>
@@ -400,12 +400,12 @@ function howToRead(groups) {
         ${groups.length} 個族群依台股的漲跌排序，跌最多的在最下面；
         <b>點族群那一列可以收起來</b>。</li>
     </ul>
-  </div>`;
+  </details>`;
 }
 
 function methodNote(data) {
-  return `<div class="pair-note">
-    <h2>這一頁怎麼算的</h2>
+  return `<details class="pair-note explain">
+    <summary><h2>這一頁怎麼算的</h2></summary>
     <p>${M.session}</p>
     <p>${M.noCorr}</p>
     <p>${M.role}</p>
@@ -419,7 +419,7 @@ function methodNote(data) {
       交易日的成交值</b>排；多數子族群的成員不到 10 檔，等於全部列出，超過的才會被砍。
       要看整族的資金流向，去排行榜的
       <a class="accent" href="index.html#/sector">族群</a>分頁。</p>
-  </div>`;
+  </details>`;
 }
 
 function render() {

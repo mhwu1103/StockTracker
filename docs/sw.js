@@ -12,6 +12,7 @@ const CACHE = `stocktracker-v${VERSION}`;
 // 而且深色使用者會先看到一片白底——正好是它存在的理由。
 const SHELL = ['./', 'index.html', `style.css?v=${VERSION}`, `app.js?v=${VERSION}`,
   `lwc.js?v=${VERSION}`, `nav.js?v=${VERSION}`, `today.js?v=${VERSION}`, `theme.js?v=${VERSION}`, `lib/judge.js?v=${VERSION}`,
+  `lib/fold.js?v=${VERSION}`,
   'manifest.webmanifest', 'icons/icon.svg'];
 
 // 外殼檔案（HTML／JS／CSS）不可以吃瀏覽器的 HTTP 快取。

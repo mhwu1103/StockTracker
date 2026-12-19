@@ -373,8 +373,8 @@ function table(groups) {
 }
 
 function howToRead(data) {
-  return `<div class="pair-note">
-    <h2>怎麼讀</h2>
+  return `<details class="pair-note explain" data-fold="cross-how">
+    <summary><h2>怎麼讀</h2></summary>
     <ul>
       <li>每一格是那個市場、那一族<b>成分股漲跌幅的中位數</b>，不是加權也不是平均——
         一族裡常有一兩檔暴衝，用平均會被它拉著走。滑過去看得到那一格算了幾檔；
@@ -398,13 +398,13 @@ function howToRead(data) {
       <li><b>點子題材的名字，四個市場的成分股會一次攤開</b>（合計多半十幾檔）。
         族群的名字不給這個動作，它留給展開子題材——族群層光台股就可能六十幾檔。</li>
     </ul>
-  </div>`;
+  </details>`;
 }
 
 function methodNote(data) {
   const asof = markets().map((m) => `${esc(m.label)} ${esc(m.asof)}`).join('、');
-  return `<div class="pair-note">
-    <h2>這一頁怎麼算的</h2>
+  return `<details class="pair-note explain" data-fold="cross-method">
+    <summary><h2>這一頁怎麼算的</h2></summary>
     <p><b>四欄的時間不完全對齊，而且擋不掉。</b>四個市場<b>共同</b>有開盤的交易日，
       最後一天會被假期拖得很遠——2026 年 9 月那一次是日本 21～23 休、韓國中秋 24～25 休，
       共同的最後一天停在 09-18。一頁叫做「現在什麼題材在漲」的東西落後六天就沒有意義了，
@@ -422,7 +422,7 @@ function methodNote(data) {
       漲跌幅沒有還原除權息，台股多在 7–8 月配息，跨過那一段的區間會被低估。
       外國那三欄的成分股來自三份人工對照表，是<b>代表性的幾檔不是全部成員</b>；
       台股那一欄才是整族。所以四欄的檔數差很多，滑過每一格看得到。</p>
-  </div>`;
+  </details>`;
 }
 
 function render() {
