@@ -33,7 +33,7 @@ const KEY_TAB = 'stocktracker.strategytab';
 const KEY_STRAT = 'stocktracker.strategywhich';
 
 // more：「再列 20 檔」按了幾次；open：「今天」每張卡底下的明細有沒有打開（重畫時照原樣）
-const state = { data: null, strat: 'a', tab: 'today', more: {}, open: new Set() };
+const state = { data: null, disp: null, strat: 'a', tab: 'today', more: {}, open: new Set() };
 const isB = () => state.strat === 'b';
 const isC = () => state.strat === 'c';
 
@@ -232,11 +232,15 @@ const addDays = (d, n) => {
 };
 
 /**
- * 下一個交易日：處置股的處置第一天就是下一個交易日（公告上寫的），有就用它；
- * 沒有就估「下一個平日」（遇到休市會估錯，所以 sure=false）。跟今天首頁同一個估法
+ * 下一個交易日：跟今天首頁（today.js 的 nextTradeDay）同一個估法——
+ * 今天公告的處置起始日（disposal.json 的 today）、C 訊號的處置起始日都是交易所排好的，最準；
+ * 前者比後者廣（被處置的不是普通股時 C 沒有訊號，公告照樣有）。
+ * 兩個都沒有才估「下一個平日」（遇到休市會估錯，所以 sure=false）。
  */
-function nextTradeDay(data) {
+function nextTradeDay(data, disp) {
   const latest = data.d;
+  const fromDisp = disp && disp.asof === latest && disp.today && disp.today[0];
+  if (fromDisp && fromDisp.from && fromDisp.from > latest) return { d: fromDisp.from, sure: true };
   const sig = data.c && data.c.signals && data.c.signals[0];
   if (sig && sig.fr && sig.fr > latest) return { d: sig.fr, sure: true };
   let d = addDays(latest, 1);
@@ -308,14 +312,17 @@ function stratCard(key, label, d, next) {
       : '<span class="today-sub">沒有持股，資金都在 0050</span>';
 
   const free = d.free ?? Math.max(0, u.slots - held.length);
+  // 實盤報酬（改版前在頁首），三套各自起算，0050 也各自從那一天比
+  const live = L.started && L.stats
+    ? ` · 實盤 <em class="${dir(L.stats.ret)}">${pct(L.stats.ret, 1)}</em>（0050 ${pct(L.stats.bret, 1)}）` : '';
   const open = state.open.has(key);
   return `<section class="card stg-card" id="stg-${key}">
-    <h2>${esc(label)} ${status}<small>持股 ${held.length} · 空位 ${free}/${u.slots}</small>
+    <h2>${esc(label)} ${status}<small>持股 ${held.length} · 空位 ${free}/${u.slots}${live}</small>
       <span class="stg-links"><button type="button" class="stg-go" data-go="${key}:perf">績效</button><button type="button" class="stg-go" data-go="${key}:rules">規則</button></span></h2>
     <div class="today-act">
       <p><span class="today-k">明天買</span>${buy}</p>
       <p><span class="today-k">明天賣</span>${sells.length ? sells.join('、') : '<span class="today-sub">沒有</span>'}</p>
-      <p><span class="today-k">持股</span>${hold}</p>
+      <p class="stg-hold"><span class="today-k">持股</span>${hold}</p>
     </div>
     <details class="stg-more" data-fold="${key}"${open ? ' open' : ''}>
       <summary>訊號明細與實盤持股</summary>
@@ -325,13 +332,18 @@ function stratCard(key, label, d, next) {
 }
 
 /** 「今天」：三套上下並排，一屏看完明天要做什麼 */
-function todayAll() {
+function todayAll(next) {
   const data = state.data;
-  const next = nextTradeDay(data);
   const cards = STRATS.map(({ value, label }) => {
     const d = merged(value);
     return d ? stratCard(value, label, d, next) : '';
   }).join('');
+  return `${regimeCard(data.regime, data.rule.hold)}
+    ${cards}`;
+}
+
+/** 「今天」的說明：收合的 <details>，放在分頁列那張卡的右邊 */
+function todayExplain() {
   return `<details class="explain">
         <summary>這一頁在講什麼</summary>
         <p class="lede">三套照做就好的規則，各自是一個帳：<b>動能＋營收創高</b>、<b>好財報＋開高</b>、<b>處置期間</b>。
@@ -340,10 +352,7 @@ function todayAll() {
         <p class="note">底下每一張卡是一套：狀態、明天買、明天賣、現在的實盤持股。點「訊號明細與實盤持股」看每一檔的數字；
           「績效」是實盤追蹤與近一年照規則跑的淨值，「規則」是規則本身與 5 年回測，兩個分頁都在第二排切三套。
           三套策略管的是策略帳的錢；自己的持股聽「趨勢紀律」，逢低撿的部位聽「價值紀律」。</p>
-      </details>
-    </section>
-    ${regimeCard(data.regime, data.rule.hold)}
-    ${cards}`;
+      </details>`;
 }
 
 // B、C 的欄位蓋在最上層（A）的上面：日期、多空共用（多空只有 A、B 看），其餘各自一份
@@ -540,13 +549,13 @@ function rulesView(d) {
 function render() {
   if (state.tab === 'today') {
     const D = state.data;
-    const n = (k) => (merged(k) ? merged(k).signals.length : 0);
-    const next = nextTradeDay(D);
-    $('#meta').textContent = `${D.d} 收盤後的訊號 · 明天是 ${next.d}${next.sure ? '' : '（估的，遇到休市順延）'} · `
-      + `訊號 ${STRATS.map((s) => `${s.label} ${n(s.value)}`).join('、')} 檔`;
-    // todayAll() 開頭是說明的 <details>，跟分頁列同一張卡，結尾自己關卡片
+    const next = nextTradeDay(D, state.disp);
+    // 頁首只留日期：各套的訊號數在卡上的「明天買」，實盤報酬在卡片標題（手機第一屏要擠下三套）
+    $('#meta').textContent = `${D.d} 收盤後的訊號 · 明天是 ${next.d}${next.sure ? '' : '（估的，遇到休市順延）'}`;
+    // 說明跟分頁列同一張卡（收起來時在分頁列右邊）
     $('#view').innerHTML = `<section class="card stg-head"><div class="controls cyc-tabs">${pills('tab', TABS, state.tab)}</div>
-      ${todayAll()}`;
+      ${todayExplain()}</section>
+      ${todayAll(next)}`;
     return;
   }
   const d = merged(state.strat) || state.data;
@@ -616,10 +625,13 @@ async function main() {
     const w = localStorage.getItem(KEY_STRAT);
     if (STRATS.some((t) => t.value === w)) state.strat = w;
   } catch (err) { /* 讀不到就用預設 */ }
+  // 處置公告只拿來定「下一個交易日」：載不到就退回 C 的訊號或估平日，不擋這一頁
+  const disp = fetch(`${DATA}/disposal.json`).then((r) => (r.ok ? r.json() : null)).catch(() => null);
   try {
     const res = await fetch(`${DATA}/strategy.json`);
     if (!res.ok) throw new Error(`strategy.json ${res.status}`);
     state.data = await res.json();
+    state.disp = await disp;
     if (!state.data[state.strat] && state.strat !== 'a') state.strat = 'a';   // 舊的 strategy.json 還沒有那一套
   } catch (err) {
     console.error(err);

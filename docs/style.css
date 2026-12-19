@@ -3545,6 +3545,17 @@ details.explain[open] > summary { border-bottom: 1px solid var(--line); }
 .stg-go { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; cursor: pointer; }
 .stg-regime > .stg-more > summary { color: var(--text); line-height: 1.7; }
 .stg-regime .rule-level { margin: 0; }
+.stg-card > h2 small em { font-style: normal; font-variant-numeric: tabular-nums; }
+/* 價值紀律分頁列那張卡：「這一頁在講什麼」與只有說明的段的「這一段在講什麼」並排一行，打開的那個佔滿整行 */
+/* 手機一屏要擠下三套：卡片間距與標題收緊；持股名單收進「訊號明細與實盤持股」（標題列已有持股數與空位） */
+@media (max-width: 767px) {
+  .stg-head, .stg-regime, .stg-card { margin-bottom: 6px; }
+  .stg-card > h2 { padding: 6px 12px; }
+  .stg-card .stg-more > summary, .stg-regime > .stg-more > summary { padding: 4px 12px; }
+  .stg-card .stg-hold { display: none; }
+}
+.val-explains { display: flex; flex-wrap: wrap; }
+.val-explains > details[open] { flex-basis: 100%; }
 
 /* ---------- 個股頁：一檔股票的所有資訊（app.js 的 renderStock） ---------- */
 /* 頁頂的錨點列：點了捲到那一段。手機黏在頁首下面（top 由 app.js 量頁首高度後填），

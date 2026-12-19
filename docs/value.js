@@ -195,7 +195,7 @@ const SEARCH_LIMIT = 30;
 
 const KEYS = {
   view: 'stocktracker.valueview',      // 分頁：today／group／pick／rules（舊值見 OLD_VIEW）
-  sec: 'stocktracker.valuesec',        // 停在哪一段：market、theme…（＝改版前的分頁值）
+  sec: 'stocktracker.valuesec',        // 每個分頁停在哪一段，逗號隔開：kd,pe…（段＝改版前的分頁值）
   lv: 'stocktracker.valuelv',
   sort: 'stocktracker.valuesort',
   h: 'stocktracker.valueh',
@@ -224,12 +224,17 @@ function curSec() {
   return t.secs.includes(s) ? s : t.secs[0];
 }
 
+/** 每個分頁停在哪一段都記下來（不是只記目前這一段），重新整理後切回別的分頁也停在原本那一段 */
+function saveSecs() {
+  save(KEYS.sec, Object.values(state.sec).join(','));
+}
+
 /** 跳到某一段（連帶切到它所在的分頁），並記下來 */
 function goSec(sec) {
   state.tab = tabOf(sec);
   state.sec[state.tab] = sec;
   save(KEYS.view, state.tab);
-  save(KEYS.sec, sec);
+  saveSecs();
 }
 
 const lvChip = (lv) => (lv ? `<span class="val-lv val-lv--${lv}">${LEVEL[lv]}</span>` : '');
@@ -333,7 +338,6 @@ function marketView(d) {
 // --------------------------------------------------------------------------
 
 function themeView(d) {
-  const r = d.rules;
   const rows = d.themes.map((t) => {
     const key = `${t.g}|${t.s}`;
     const open = state.openT.has(key);
@@ -364,16 +368,19 @@ function themeView(d) {
     </article>`;
   }).join('');
 
-  return `<section class="card">
-      <details class="explain"><summary>這一段在講什麼</summary>
+  return `<section class="card">${rows}</section>`;
+}
+
+/** 題材這一段的說明：放進分頁列那張卡（這一段第一張卡原本只有說明，收起來只剩一行） */
+function themeExplain(d) {
+  const r = d.rules;
+  return `<details class="explain"><summary>這一段在講什麼</summary>
       <p class="lede">找題材的順序是：<b>哪裡在漲價、缺貨</b> → 往上下游找受惠股 → 看獲利成長 → 最後才看本益比。
       這裡把「漲價、缺貨」換成抓得到的兩個訊號：<b>量</b>是子族群 ${esc(d.revMonth)} 月營收年增率的中位數
       （≥ ${r.volUp}% 量增、比上月多 ${r.volAccel} 個百分點加速、過半公司創一年新高），
       <b>價</b>是「上游報價」裡對到這一族的報價近三個月漲跌（≥ ${r.priceUp}% 價漲）。量價齊揚的排最前面。
       點開看成分股在自己歷史區間的哪一格。</p>
-      </details>
-    </section>
-    <section class="card">${rows}</section>`;
+      </details>`;
 }
 
 // --------------------------------------------------------------------------
@@ -599,7 +606,6 @@ function peView(d) {
 // --------------------------------------------------------------------------
 
 function incomeView(d) {
-  const r = d.rules;
   const fin = Object.entries(d.stocks).filter(([, s]) => s.ind === '金融保險' && s.pb)
     .sort((a, b) => (b[1].yld || 0) - (a[1].yld || 0));
   const row = ([code, s]) => {
@@ -609,15 +615,17 @@ function incomeView(d) {
       <span class="price">股淨比 ${fmt(s.pb, 2)} ${lvChip(s.pbLv)}</span>
       <span class="price">5% 價 ${s.yldPrice ? fmt(s.yldPrice, 2) : '—'}${under ? '・<b class="val-good">股價在下面</b>' : ''}</span>`);
   };
-  return `<section class="card">
-      <details class="explain"><summary>這一段在講什麼</summary>
+  return `<section class="card">${fin.map(row).join('')}</section>`;
+}
+
+function incomeExplain(d) {
+  const r = d.rules;
+  return `<details class="explain"><summary>這一段在講什麼</summary>
       <p class="lede">存股的前提是<b>不會倒</b>：往下攤平只對不會歸零的東西有意義。金融股用比較保守的<b>股淨比</b>
       看位階（門檻算法同估值），<b>5% 殖利率價 = 現金股利 × ${r.yieldPrice}</b>，股價在它下面，殖利率就有 5%。
       官股銀行另外標出來。照殖利率由高到低排。</p>
       <p class="note">殖利率是證交所與櫃買用最近一次的股利算的；配股（股票股利）不在裡面，愛配股的金融股會被低估。</p>
-      </details>
-    </section>
-    <section class="card">${fin.map(row).join('')}</section>`;
+      </details>`;
 }
 
 // --------------------------------------------------------------------------
@@ -625,7 +633,6 @@ function incomeView(d) {
 // --------------------------------------------------------------------------
 
 function kdView(d) {
-  const r = d.rules;
   const groups = ['addmore', 'buy', 'pause', 'sell'].map((sig) => {
     const list = d.kd.filter((k) => k.sig === sig);
     if (!list.length) return '';
@@ -645,15 +652,17 @@ function kdView(d) {
     </section>`;
   }).join('');
 
-  return `<section class="card">
-      <details class="explain"><summary>這一段在講什麼</summary>
+  return groups || '<section class="card"><p class="hint">今天沒有 KD 訊號。</p></section>';
+}
+
+function kdExplain(d) {
+  const r = d.rules;
+  return `<details class="explain"><summary>這一段在講什麼</summary>
       <p class="lede">做價差只用 KD：日 K &lt; ${r.kdLow} 分批買、到 ${r.kdPause} 暫停加碼、&gt; ${r.kdHigh} 分批賣；
       日 K 已低、週 K 也 &lt; ${r.kdLow} 的，是「續跌還可以再加碼」。<b>只用在不會歸零的東西上</b>——
       名單只有近 20 個交易日進過成交值前 300 名的原型 ETF（不含債券、槓桿、反向——後兩者長期會被磨耗）與金融股。</p>
       <p class="note">股價不可能每次猜對：分批進、分批出，有賺就好，再等下一次。借錢買的部位不要長抱。</p>
-      </details>
-    </section>
-    ${groups || '<p class="hint">今天沒有 KD 訊號。</p>'}`;
+      </details>`;
 }
 
 // --------------------------------------------------------------------------
@@ -945,10 +954,13 @@ function render() {
   const sec = curSec();
   const tab = TABS.find((x) => x.value === state.tab) || TABS[0];
   const view = { market: marketView, theme: themeView, stock: stockView, pe: peView, income: incomeView, kd: kdView, backtest: backtestView, rules: rulesView }[sec] || marketView;
+  // 只有說明、沒有別的東西的段，說明跟「這一頁在講什麼」並排放在分頁列這張卡裡，不另開一張只有一行的卡
+  const explain = { theme: themeExplain, income: incomeExplain, kd: kdExplain }[sec];
   const secPills = tab.secs.length > 1
     ? `<div class="controls val-secs">${pills('vsec', SECS.filter((o) => tab.secs.includes(o.value)), sec)}</div>` : '';
   $('#view').innerHTML = `
     <section class="card"><div class="controls val-views">${pills('vtab', TABS, tab.value)}</div>${secPills}
+      <div class="val-explains">
       <details class="explain"><summary>這一頁在講什麼</summary>
         <p class="lede">價值派的規則：<b>跌下來、本益比回到自己的歷史低檔才撿</b>，高檔不追。照順序看——
           「今天」先看大盤該動用幾份資金、台積電與正 2（槓桿 ETF）；「挑哪一族」找量價齊揚的題材，ETF 與金融股看 KD 做價差；
@@ -957,6 +969,8 @@ function render() {
         <p class="note">跟「趨勢紀律」是相反的兩派：那邊跌破均線就走，這邊跌下來才撿。先決定這一筆錢屬於哪一派，再照那一派做。
           「三套策略」管的是策略帳，也不跟這一頁的份數混用。最上面的搜尋框可以直接查一檔，把這一頁對它的判斷攤在同一張卡上。</p>
       </details>
+      ${explain ? explain(d) : ''}
+      </div>
     </section>
     ${view(d)}`;
 }
@@ -969,7 +983,6 @@ function bind() {
     if (ds.vtab) {
       state.tab = ds.vtab;
       save(KEYS.view, state.tab);
-      save(KEYS.sec, curSec());
     } else if (ds.vsec) {
       goSec(ds.vsec);
     } else if (ds.lv) {
@@ -1067,10 +1080,11 @@ function restore() {
     };
     // 分頁：新值直接用；改版前的 8 個值照 OLD_VIEW 對過去，而且停在原本那一段
     const v = localStorage.getItem(KEYS.view);
-    const sec = localStorage.getItem(KEYS.sec);
+    (localStorage.getItem(KEYS.sec) || '').split(',').forEach((x) => {
+      if (Object.prototype.hasOwnProperty.call(OLD_VIEW, x)) state.sec[tabOf(x)] = x;
+    });
     if (TABS.some((t) => t.value === v)) {
       state.tab = v;
-      if (sec && tabOf(sec) === v) state.sec[v] = sec;
     } else if (Object.prototype.hasOwnProperty.call(OLD_VIEW, v)) {
       goSec(v);
     }
