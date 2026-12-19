@@ -136,60 +136,83 @@ function taiexState(tx) {
   };
 }
 
-/** 加權指數與三條均線的折線圖（lwc.js 畫：可拖曳縮放，十字線移到哪天，左上角列出那天的指數與均線）。 */
+/** 加權指數與四條均線的折線圖（lwc.js 畫：可拖曳縮放，十字線移到哪天，左上角列出那天的指數與均線）。
+ *  年線要 240 天才算得出來，資料不夠長的那一段 maAt 回 null，線就從算得出來的那天才開始畫。 */
 function taiexChart(tx) {
   const c = tx.c;
   const from = Math.max(0, c.length - CHART_DAYS);
   const idx = [];
   for (let i = from; i < c.length; i += 1) idx.push(i);
-  return `<figure class="rule-chart">
+  return `<figure class="rule-chart rl-chart">
     ${LWChart.slot({
       dates: idx.map((i) => tx.d[i]), digits: 0, emptyText: '—',
       series: [
         { label: '加權指數', color: '--text', data: idx.map((i) => c[i]) },
-        { label: '10 日線', color: '--accent', data: idx.map((i) => maAt(c, i, 10)), thin: true },
-        { label: '月線', color: '--star2', data: idx.map((i) => maAt(c, i, 20)), thin: true },
-        { label: '季線', color: '--star1', data: idx.map((i) => maAt(c, i, 60)), thin: true },
+        { label: '10 日線', color: '--ok', data: idx.map((i) => maAt(c, i, 10)), thin: true },
+        { label: '月線', color: '--accent', data: idx.map((i) => maAt(c, i, 20)), thin: true },
+        { label: '季線', color: '--side', data: idx.map((i) => maAt(c, i, 60)), thin: true },
+        { label: '年線', color: '--muted', data: idx.map((i) => maAt(c, i, 240)), thin: true, dash: true },
       ],
     })}
     <figcaption><span class="rule-key__range">${esc(tx.d[from])} ～ ${esc(tx.d[c.length - 1])}</span></figcaption>
   </figure>`;
 }
 
-function taiexCard(t, tx) {
+const LINE_NAME = { 10: '10 日線', 20: '月線（20MA）', 60: '季線（60MA）' };
+
+/** 最上面一條橫幅：今天溫控在哪一級、要做什麼，右邊三格數字 */
+function bannerCard(t) {
   if (!t) {
-    return `<section class="card"><h2>大盤溫控</h2>
+    return `<section class="card rl-banner"><h2>大盤溫控</h2>
       <p class="hint">還沒有加權指數的資料。要先跑一次 <code>scripts/fetch_taiex.py --months 15</code>。</p></section>`;
   }
   const lv = LEVELS[t.level];
-  const ladder = LEVELS.slice(1).map((l, k) => {
+  const chg = t.prev ? (t.close / t.prev - 1) * 100 : null;
+  const [head, ...rest] = lv.act.split('：');
+  return `<section class="card rl-banner rl-banner--${lv.tone}">
+    <div class="rl-banner__lv">
+      <span class="rl-banner__lab">大盤溫控 · ${esc(t.date)} 收盤</span>
+      <b class="rl-banner__big">${esc(lv.title)}</b>
+    </div>
+    <div class="rl-banner__act">
+      <p><b>${esc(head)}${rest.length ? '：' : ''}</b>${esc(rest.join('：'))}。</p>
+      <p class="rl-banner__sub">個股不管大盤怎麼走，跌破自己門派的出場線就走。</p>
+    </div>
+    <div class="rl-banner__stats">
+      <div><span>加權指數</span><b class="num">${fmt(t.close, 0)} <em class="${dir(chg)}">${pct(chg)}</em></b></div>
+      <div><span>現金水位要求</span><b class="rl-tone">${lv.cash === null ? '只留超長線' : lv.cash ? `≥ ${lv.cash}%` : '不限'}</b></div>
+      <div><span>近 ${t.span} 日跌破季線</span><b class="num">${t.breaks} <small>次</small></b></div>
+    </div>
+  </section>`;
+}
+
+function chartCard(t, tx) {
+  if (!t) return '';
+  return `<section class="card rl-chartcard">
+    <h2>加權指數與四條線 <small>近 ${Math.min(CHART_DAYS, tx.c.length)} 個交易日</small></h2>
+    ${taiexChart(tx)}
+  </section>`;
+}
+
+/** 三道溫控線：一條一列，跌破的那幾列亮起來 */
+function thermoCard(t) {
+  if (!t) return '';
+  const rows = LEVELS.slice(1).map((l, k) => {
     const n = [10, 20, 60][k];
     const broken = t.close < t.ma[n];
     return `<li class="${broken ? 'is-on' : ''}">
-      <span class="rule-ladder__line">跌破${n === 10 ? ' 10 日線' : n === 20 ? '月線（20MA）' : '季線（60MA）'}</span>
-      <span class="rule-ladder__act">${esc(l.act.split('：')[1])}</span>
-      <span class="rule-ladder__now">${fmt(t.ma[n], 0)}・${esc(runText(t.runs[n]))}</span>
+      <i class="rl-dot" aria-hidden="true"></i>
+      <span class="rl-thermo__name"><b>跌破${n === 10 ? ' ' : ''}${esc(LINE_NAME[n])}</b><small>${esc(l.act.split('：')[1])}</small></span>
+      <span class="rl-thermo__now"><b class="num">${fmt(t.ma[n], 0)}</b><small class="${broken ? 'rl-bad' : ''}">${esc(runText(t.runs[n]))}</small></span>
     </li>`;
   }).join('');
-  const chg = t.prev ? (t.close / t.prev - 1) * 100 : null;
   const year = t.ma[240]
     ? `年線 ${fmt(t.ma[240], 0)}，指數${t.close > t.ma[240] ? '在年線上' : '已跌破年線'}。` : '';
-
-  return `<section class="card">
-    <h2>大盤溫控 <small>${esc(t.date)} 收盤</small></h2>
-    <div class="rule-level rule-level--${lv.tone}">
-      <b>${esc(lv.title)}</b>
-      <span>${esc(lv.act)}</span>
-    </div>
-    <div class="stat-grid">
-      <div class="stat"><b>${fmt(t.close, 0)}</b><span>加權指數 <em class="${dir(chg)}">${pct(chg)}</em></span></div>
-      <div class="stat"><b>${lv.cash === null ? '只留超長線' : lv.cash ? `≥ ${lv.cash}%` : '不限'}</b><span>現金水位要求</span></div>
-      <div class="stat"><b>${t.breaks} 次</b><span>近 ${t.span} 日跌破季線（含來回）</span></div>
-    </div>
-    <ol class="rule-ladder">${ladder}</ol>
-    ${taiexChart(state.data.taiex)}
+  return `<section class="card rl-thermo">
+    <h2>三道溫控線 <small>亮起來的＝已跌破</small></h2>
+    <ol class="rl-thermo__list">${rows}</ol>
     <p class="note">${year}一年跌破季線一兩次是常態，四五年一次的熊市大崩盤是財富重分配的機會 ——
-      該砍就砍、保留實力，不凹單。個股不管大盤怎麼走，跌破自己門派的出場線就走。</p>
+      該砍就砍、保留實力，不凹單。</p>
   </section>`;
 }
 
@@ -299,8 +322,10 @@ function positionsCard(level) {
     .sort((a, b) => order[a.t] - order[b.t])
     .map(({ p, k }) => positionRow(p, k, level)).join('');
 
-  return `<section class="card">
-    <h2>我的持股 <small>每一檔照自己的門派判</small></h2>
+  return `<div class="rl-pos" id="rl-pos">
+    <div class="rl-pos__head">
+      <h3>我的持股 <small>每一檔照自己的門派判</small></h3>
+    </div>
     ${head}
     ${rows}
     ${cashCheck(level)}
@@ -314,7 +339,7 @@ function positionsCard(level) {
     </details>
     <p class="note">門派加進來就不能改，只能刪 —— 「聽 A 的進場、聽 B 的出場」是手冊裡最大的禁忌。
       持股只存在這台裝置的瀏覽器裡，換裝置或清除網站資料就會不見。</p>
-  </section>`;
+  </div>`;
 }
 
 // --------------------------------------------------------------------------
@@ -362,54 +387,68 @@ function scanRow(code, r, mode) {
   const tags = mode === 'short'
     ? [`外資連買 ${r[S_FO]} 天`, `站上 10 日線第 ${r[S_S10]} 天`, '多頭排列']
     : [`站上月線第 ${r[S_S20]} 天`, `季線 ${runText(r[S_S60])}`];
-  return `<div class="row rule-scan">
-    <span class="ident">
-      <span class="name">${esc(r[S_NAME])}</span>
-      <span class="code">${esc(code)}</span>
-      <span class="chips">${tags.map((t) => `<span class="chip">${esc(t)}</span>`).join('')}${themes.slice(0, 3)
-        .map((t) => `<span class="chip accent">${esc(t)}</span>`).join('')}</span>
-    </span>
-    <span class="figures">
-      <span class="value">${fmt(r[S_CLOSE])}</span>
-      <span class="price ${dir(r[S_CHG])}">${pct(r[S_CHG])}</span>
-      <button class="linky" data-adopt="${esc(code)}" data-school="${mode}">加入持股</button>
-    </span>
-  </div>`;
+  return `<tr>
+    <th><span class="rl-code num">${esc(code)}</span> <b>${esc(r[S_NAME])}</b>${themes.length
+      ? `<small class="rl-themes">${themes.slice(0, 2).map(esc).join('／')}</small>` : ''}</th>
+    <td class="rl-cond">${tags.map(esc).join(' · ')}</td>
+    <td class="num">${fmt(r[S_CLOSE])}</td>
+    <td class="num ${dir(r[S_CHG])}">${pct(r[S_CHG])}</td>
+    <td><button class="rl-adopt" data-adopt="${esc(code)}" data-school="${mode}">加入持股</button></td>
+  </tr>`;
 }
 
-function scanCard(level) {
+function scanRes() {
+  return state.scan === 'short' ? shortScan() : midScan();
+}
+
+/** 進場訊號的漏斗：每一層剩幾檔，長條長度對第一層 */
+function funnelCard(level, res) {
   const mode = state.scan;
-  const res = mode === 'short' ? shortScan() : midScan();
-  const funnel = `<ol class="funnel rule-funnel">${res.steps
-    .map(([label, n]) => `<li><span>${esc(label)}</span><b>${n}</b></li>`).join('')}</ol>`;
-  const shown = res.list.slice(0, SCAN_LIMIT);
-  const more = res.list.length > shown.length
-    ? `<p class="note">還有 ${res.list.length - shown.length} 檔沒列出來。</p>` : '';
+  const top = res.steps[0][1] || 1;
+  const funnel = `<ol class="rl-funnel">${res.steps.map(([label, n], k) => `<li class="${k === res.steps.length - 1 ? 'is-last' : ''}">
+      <span class="rl-funnel__bar"><i style="width:${Math.max(2, (n / top) * 100).toFixed(1)}%"></i><span>${esc(label)}</span></span>
+      <b class="num">${n.toLocaleString('zh-TW')}</b></li>`).join('')}</ol>`;
   const cold = level >= 2
     ? `<p class="lede rule-bad">大盤${LEVELS[level].title}：${esc(LEVELS[level].act)}。訊號照樣列，但新倉要先過現金水位那一關。</p>`
     : '';
   const foNote = state.data.foDate
     ? '' : '<p class="note rule-bad">法人資料跟收盤價不是同一天，外資連買這一層今天是空的。</p>';
-
   const note = mode === 'short'
     ? `短線四條件：外資連買、均線多頭排列、向上突破 10 日線，再加上<b>未來業績上升</b> ——
        最後這一項這裡沒有資料，EPS、營收、毛利率要自己查過。只做族群發動轉強的第一、二天；
        進場後跌破 10 日線，即刻無條件出場。`
     : `中線的標的是未來半年有突破性進展的產業族群，持有 3 個月到 1 年：站上月線進、跌破月線出，
        沒跌破就不賣。「題材族群」是站上手動維護的族群清單（themes.json），族群本身值不值得做要自己判斷。`;
-
-  return `<section class="card">
-    <h2>進場訊號 <small>${esc(state.data.date)} 收盤</small></h2>
-    <div class="controls rule-controls">
+  return `<section class="card rl-funnelcard">
+    <div class="rl-cardhead">
+      <h2>進場訊號 <small>${mode === 'short' ? '短線四條件' : '中線突破月線'} · ${esc(state.data.date)}</small></h2>
       ${pills('scan', SCAN_MODES, mode)}
-      ${mode === 'mid' ? `<label class="rule-toggle"><input type="checkbox" id="theme-only" ${state.themeOnly ? 'checked' : ''}> 只看題材族群</label>` : ''}
     </div>
+    ${mode === 'mid' ? `<label class="rule-toggle rl-toggle"><input type="checkbox" id="theme-only" ${state.themeOnly ? 'checked' : ''}> 只看題材族群</label>` : ''}
     ${cold}
     ${funnel}
-    ${shown.length ? shown.map(([code, r]) => scanRow(code, r, mode)).join('') : '<p class="hint">今天沒有符合全部條件的股票。沒有訊號就不進場，也是紀律。</p>'}
-    ${more}
     ${foNote}
     <p class="note">${note}</p>
+  </section>`;
+}
+
+/** 過完全部關卡的名單（可以直接加入持股），下面接我的持股 */
+function signalCard(level, res) {
+  const mode = state.scan;
+  const shown = res.list.slice(0, SCAN_LIMIT);
+  const more = res.list.length > shown.length
+    ? `<p class="note">還有 ${res.list.length - shown.length} 檔沒列出來。</p>` : '';
+  const say = mode === 'short' ? '只做族群轉強第一、二天，跌破 10 日線無條件出場' : '站上月線進、跌破月線出';
+  const table = shown.length
+    ? `<div class="tbl-wrap rl-sigwrap"><table class="tbl rl-sig">
+        <thead><tr><th>股票</th><th>條件</th><th>收盤</th><th>今天</th><th></th></tr></thead>
+        <tbody>${shown.map(([code, r]) => scanRow(code, r, mode)).join('')}</tbody></table></div>`
+    : '<p class="hint">今天沒有符合全部條件的股票。沒有訊號就不進場，也是紀律。</p>';
+  return `<section class="card rl-signal">
+    <h2>今天過${res.steps.length - 1 === 3 ? '四' : '全部'}關的 <span class="accent">${res.list.length}</span> 檔 <small>${esc(say)}</small></h2>
+    ${table}
+    ${more}
+    ${positionsCard(level)}
   </section>`;
 }
 
@@ -417,23 +456,16 @@ function scanCard(level) {
 // 鐵律與操作矩陣
 // --------------------------------------------------------------------------
 
-function rulesCard() {
-  const rules = RULES.map(([title, body], k) => `<li><b>鐵律 ${k + 1}｜${esc(title)}</b><span>${esc(body)}</span></li>`).join('');
-  const rowsOf = [['適用標的', 'target'], ['持有時間', 'hold'], ['進場指標', 'entry'], ['出場指標', 'exit'], ['克服心魔', 'demon']];
-  const matrix = `<div class="tbl-wrap"><table class="tbl rule-matrix">
-    <thead><tr><th></th>${SCHOOL_KEYS.map((k) => `<th>${esc(SCHOOLS[k].label)}<br><small>${esc(SCHOOLS[k].sub)}</small></th>`).join('')}</tr></thead>
-    <tbody>${rowsOf.map(([label, key]) => `<tr><th>${esc(label)}</th>${SCHOOL_KEYS.map((k) => `<td>${esc(SCHOOLS[k][key])}</td>`).join('')}</tr>`).join('')}</tbody>
-  </table></div>`;
-
-  return `<section class="card">
-    <h2>六大鐵律與操作矩陣</h2>
-    <ol class="rule-rules">${rules}</ol>
-    <details class="rule-more" data-fold="rule-matrix" data-fold-first="0">
-      <summary>操作矩陣：四個門派各看哪一條線</summary>
-      ${matrix}
-      <p class="note">操作越長線，勝率越高。<b>極短線／當沖：絕對不要碰</b> —— 只有極少數超級高手會贏，
-        這是資金消耗率最高的戰場，所以這一頁的門派裡沒有它。</p>
-    </details>
+function matrixCard() {
+  const rowsOf = [['適用標的', 'target'], ['持有時間', 'hold'], ['進場', 'entry'], ['出場', 'exit'], ['克服心魔', 'demon']];
+  return `<section class="card rl-matrix">
+    <h2>操作矩陣 <small>四個門派各看哪一條線 · 用什麼理由進場就用什麼理由出場</small></h2>
+    <div class="tbl-wrap"><table class="tbl rule-matrix rl-mtx">
+      <thead><tr><th></th>${SCHOOL_KEYS.map((k, i) => `<th class="${i === 0 ? 'accent' : ''}">${esc(SCHOOLS[k].label)} · ${esc(SCHOOLS[k].sub)}</th>`).join('')}</tr></thead>
+      <tbody>${rowsOf.map(([label, key]) => `<tr><th>${esc(label)}</th>${SCHOOL_KEYS.map((k) => `<td>${esc(SCHOOLS[k][key])}</td>`).join('')}</tr>`).join('')}</tbody>
+    </table></div>
+    <p class="note">操作越長線，勝率越高。<b>極短線／當沖：絕對不要碰</b> —— 只有極少數超級高手會贏，
+      這是資金消耗率最高的戰場，所以這一頁的門派裡沒有它。</p>
     <details class="rule-more" data-fold="rule-funnel" data-fold-first="0">
       <summary>決策漏斗：訊號的優先順序</summary>
       <ol class="rule-rules">
@@ -447,6 +479,14 @@ function rulesCard() {
   </section>`;
 }
 
+function rulesCard() {
+  const rules = RULES.map(([title, body], k) => `<li><span class="rl-rule__n num">0${k + 1}</span><b>${esc(title)}</b><small>${esc(body)}</small></li>`).join('');
+  return `<section class="card rl-rules">
+    <h2>六大鐵律</h2>
+    <ol class="rl-rules__grid">${rules}</ol>
+  </section>`;
+}
+
 // --------------------------------------------------------------------------
 // 畫面與事件
 // --------------------------------------------------------------------------
@@ -456,12 +496,16 @@ function render() {
   const level = t ? t.level : 0;
   $('#meta').textContent = `個股 ${state.data.date} 收盤・${t ? `加權指數 ${t.date}` : '沒有加權指數'}`;
   const openAdd = $('.rule-add')?.open;
-  $('#view').innerHTML = [
-    taiexCard(t, state.data.taiex),
-    positionsCard(level),
-    scanCard(level),
+  const res = scanRes();
+  $('#view').innerHTML = `<div class="rl-grid">${[
+    bannerCard(t),
+    chartCard(t, state.data.taiex),
+    thermoCard(t),
+    funnelCard(level, res),
+    signalCard(level, res),
+    matrixCard(),
     rulesCard(),
-  ].join('');
+  ].join('')}</div>`;
   if (openAdd && !state.draft) $('.rule-add').open = true;
   LWChart.mount($('#view'));
 }

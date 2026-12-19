@@ -253,38 +253,57 @@ const RESEARCH_VERDICT = {
 const researchLink = (r, text) => `<a class="accent research-go" href="${esc(r.href)}"${r.tab ? ` data-tab="${esc(r.tab)}"` : ''}>${esc(text)}</a>`;
 
 function renderResearch(view) {
-  const pages = RESEARCH_PAGES.map((r) => `<li class="research-item">
-      <div class="research-item__head">${researchLink(r, `${r.label} →`)}<small>${esc(r.where)}</small></div>
+  const count = (v) => RESEARCH_LOG.filter((r) => r.v === v).length;
+  const n = { ok: count('ok'), ref: count('ref'), no: count('no') };
+  const all = RESEARCH_LOG.length;
+  const w = (v) => `${((n[v] / all) * 100).toFixed(1)}%`;
+
+  // 網站上的研究：格子，一格一個去處
+  const pages = RESEARCH_PAGES.map((r) => `<li class="rs-cell">
+      ${researchLink(r, `${r.label} →`)}<small>${esc(r.where)}</small>
       <p>${esc(r.say)}</p></li>`).join('');
 
-  const log = ['ok', 'ref', 'no'].map((v) => {
-    const rows = RESEARCH_LOG.filter((r) => r.v === v);
-    return `<h3 class="research-sub">${esc(RESEARCH_VERDICT[v].head)} <small>${rows.length} 輪</small></h3>
-      <ul class="research-list">${rows.map((r) => `<li class="research-item">
-        <div class="research-item__head"><span class="research-tag is-${v}">${esc(RESEARCH_VERDICT[v].label)}</span>
-          <b>${esc(r.t)}</b><small>${esc(r.d)}</small></div>
-        <p>${esc(r.say)}</p>
-        <p class="research-item__go">${r.href ? researchLink(r, '網站上看 →') : '<span>只在 BACKTEST.md</span>'}</p></li>`).join('')}</ul>`;
-  }).join('');
+  const go = (r) => (r.href ? researchLink(r, '網站上看 →') : '<span class="rs-only">只在 BACKTEST.md</span>');
+  // 採用：表格，一列一輪
+  const okRows = RESEARCH_LOG.filter((r) => r.v === 'ok').map((r) => `<tr>
+      <td><span class="research-tag is-ok">${esc(RESEARCH_VERDICT.ok.label)}</span></td>
+      <th>${esc(r.t)}</th><td class="num rs-d">${esc(r.d.slice(5))}</td>
+      <td class="rs-say">${esc(r.say)}</td><td class="rs-go">${go(r)}</td></tr>`).join('');
+  // 參考、不成立：側欄的精簡列表（一句話照樣留著，只是字小一號）
+  const side = (v) => RESEARCH_LOG.filter((r) => r.v === v).map((r) => `<li class="rs-mini is-${v}">
+      <div><b>${esc(r.t)}</b><small class="num">${esc(r.d.slice(5))}</small></div>
+      <p>${esc(r.say)}</p>${r.href ? `<p class="rs-mini__go">${go(r)}</p>` : ''}</li>`).join('');
 
   view.innerHTML = `
-    <section class="card takeaway">
-      <h2>研究 <small>歷史上這件事之後怎麼樣</small></h2>
-      <p class="lede">這一組都是<b>回測過的結論</b>，不是今天的名單。照每一頁挑出來的股票，之後真的比較會漲嗎？
-        多數答案是「沒有」或「只在多頭」，站得住的那幾條才變成三套策略與各頁的規則。</p>
-      <p class="note">這裡講的是整段歷史，不是某一天，所以這一頁沒有日期與範圍選單。
-        點帶分頁的連結（策略、價值、MK 規則…）會把那一頁切到對應的分頁，下次打開也停在那裡。</p>
-    </section>
-    <section class="card">
-      <h2>網站上的研究 <small>點了到那一頁</small></h2>
-      <ul class="research-list">${pages}</ul>
-    </section>
-    <section class="card">
-      <h2>回測帳本 <small>BACKTEST.md 各輪的一句話</small></h2>
-      <p class="note">數字照抄帳本：報酬多半是減同群對照之後的超額、隔天開盤進場；策略那幾列是整個組合、扣過成本。
-        完整的做法、對照組、分段與限制在 repo 根目錄的 <code>BACKTEST.md</code>（不在網站上）。</p>
-      ${log}
-    </section>`;
+    <div class="rs-grid">
+      <section class="card rs-hero">
+        <span class="rs-hero__lab">回測帳本 · ${all} 輪</span>
+        <div class="rs-hero__big"><b class="num">${n.ok}</b><span>輪變成規則或頁面</span></div>
+        <div class="rs-bar" role="img" aria-label="採用 ${n.ok}、參考 ${n.ref}、不成立 ${n.no}">
+          <i class="is-ok" style="width:${w('ok')}"></i><i class="is-ref" style="width:${w('ref')}"></i><i class="is-no" style="width:${w('no')}"></i></div>
+        <p class="rs-key"><span class="is-ok">採用 ${n.ok}</span><span class="is-ref">參考 ${n.ref}</span><span class="is-no">不成立 ${n.no}</span></p>
+        <p class="rs-hero__say">照每一頁挑出來的股票，之後真的比較會漲嗎？多數答案是<b class="accent">「沒有」或「只在多頭」</b>，
+          站得住的那幾條才變成三套策略與各頁的規則。</p>
+        <p class="note">這裡講的是整段歷史，不是某一天，所以這一頁沒有日期與範圍選單。
+          點帶分頁的連結（策略、價值、MK 規則…）會把那一頁切到對應的分頁，下次打開也停在那裡。</p>
+      </section>
+      <section class="card rs-pages">
+        <h2>網站上的研究 <small>${RESEARCH_PAGES.length} 條 · 點了到那一頁</small></h2>
+        <ul class="rs-cells">${pages}</ul>
+      </section>
+      <section class="card rs-ok">
+        <h2>採用 <small>${n.ok} 輪 · 規則或頁面在用 · 新的在前</small></h2>
+        <div class="tbl-wrap"><table class="tbl rs-tbl"><tbody>${okRows}</tbody></table></div>
+        <p class="note">數字照抄帳本：報酬多半是減同群對照之後的超額、隔天開盤進場；策略那幾列是整個組合、扣過成本。</p>
+      </section>
+      <section class="card rs-side">
+        <h2>${esc(RESEARCH_VERDICT.ref.head)} <small>${n.ref} 輪</small></h2>
+        <ul class="rs-minis">${side('ref')}</ul>
+        <h2 class="rs-side__h">${esc(RESEARCH_VERDICT.no.head)} <small>${n.no} 輪</small></h2>
+        <ul class="rs-minis">${side('no')}</ul>
+        <p class="note">完整的做法、對照組、分段與限制在 repo 根目錄的 <code>BACKTEST.md</code>（不在網站上）。</p>
+      </section>
+    </div>`;
 
   // 點連結前把那一頁的分頁鍵設好；綁在這次畫出來的節點上，重畫時跟著換掉，不會疊。
   // 寫進去的就是那一頁上次停的分頁——等於使用者到那頁自己按了那顆分頁鈕，之後照樣記著，
