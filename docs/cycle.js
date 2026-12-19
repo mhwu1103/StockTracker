@@ -275,7 +275,7 @@ function seasonCard(d) {
         之後 1 個月 ${pct(w.spread, 2)}（t ${fmt(w.t)}，前後兩半 ${pct(w.h1, 1)}／${pct(w.h2, 1)}）。
         旺淡季每年都一樣、大家都知道，股價早就反映——這張表是拿來讀營收的：旺季的成長要打折、淡季的衰退不必緊張。</span>
     </p>` : '';
-  return `<section class="card">
+  return `<section class="card cyc-season">
     <h2>旺季與淡季 <small>月營收的季節，${esc(d.revMonth)} 為止</small></h2>
     ${drawer('cycle-season', '分類與排序',
     [labelOf(GRPS, state.sgrp), labelOf(SMODES, state.smode), labelOf(SSORTS, state.ssort)].join(' · '), '看結果',
@@ -299,6 +299,7 @@ function seasonCard(d) {
   </section>`;
 }
 
+/** 景氣：左邊大數字（現在的中位數年增與方向）＋四格，右邊整條景氣線。 */
 function indexCard(d) {
   const v = d.index[d.index.length - 1];
   const prev = d.index[d.index.length - 2];
@@ -314,18 +315,25 @@ function indexCard(d) {
     if (x < lo) { lo = x; loAt = d.months[k]; }
     if (x > hi) { hi = x; hiAt = d.months[k]; }
   });
-  return `<section class="card">
-    <h2>景氣 <small>所有公司近 3 個月營收年增的中位數</small></h2>
-    <div class="stat-grid">
-      <div class="stat"><b class="${dir(v)}">${pct(v, 1)}</b><span>${esc(d.revMonth)}（上月 ${pct(prev, 1)}）</span></div>
-      <div class="stat"><b class="sm">${runText}</b><span>方向</span></div>
-      <div class="stat"><b>${share ?? '—'}%</b><span>年增為正的公司</span></div>
+  const first = d.months.find((m, k) => d.index[k] !== null) || d.months[0];
+  const hero = `<section class="card cyc-hero">
+    <div class="cyc-hero__lab">景氣 · 所有公司近 3 個月營收年增的中位數</div>
+    <div class="cyc-hero__big"><b class="num ${dir(v)}">${pct(v, 1)}</b><em class="cyc-hero__run ${dir(run)}">${runText}</em></div>
+    <div class="cyc-hero__sub">${esc(d.revMonth)} · 上月 ${pct(prev, 1)}</div>
+    <div class="cyc-hero__stats">
+      <div><span>年增為正的公司</span><b class="num">${share ?? '—'}%</b></div>
+      <div><span>樣本</span><b class="num">${fmt(d.sample, 0)}<small>檔</small></b></div>
+      <div><span>這段高點</span><b class="num up">${pct(hi, 1)}</b><small>${esc(hiAt)}</small></div>
+      <div><span>這段低點</span><b class="num down">${pct(lo, 1)}</b><small>${esc(loAt)}</small></div>
     </div>
-    ${lineChart(d.months, [{ v: d.index, cls: 'cyc-line--mkt' }], { shade: d.index, label: '景氣指標：近 3 個月營收年增中位數' })}
-    <p class="note">底色是收縮期（中位數年增 &lt; 0）。這段期間的高點是 ${esc(hiAt)} 的 ${pct(hi, 1)}、
-      低點是 ${esc(loAt)} 的 ${pct(lo, 1)}。用中位數而不是加總，是因為加總會被台積電一家帶著走。
+    <p class="note">用中位數而不是加總，是因為加總會被台積電一家帶著走。
       樣本 ${d.sample} 檔：非金融、資料滿 ${d.months.length - 8} 個月以上、月營收平均 ${fmt(d.rules.minRevWan, 0)} 萬以上。</p>
   </section>`;
+  const chart = `<section class="card cyc-trend">
+    <h2>景氣走勢 <small>中位數年增 · 底色是收縮期（&lt; 0）· ${esc(first)} → ${esc(d.months[d.months.length - 1])}</small></h2>
+    ${lineChart(d.months, [{ v: d.index, cls: 'cyc-line--mkt' }], { shade: d.index, height: 240, label: '景氣指標：近 3 個月營收年增中位數' })}
+  </section>`;
+  return hero + chart;
 }
 
 // --------------------------------------------------------------------------
@@ -334,17 +342,20 @@ function indexCard(d) {
 
 const dots = (n) => `<span class="cyc-dots" title="前後兩半有幾段成立">${'<i class="on"></i>'.repeat(n)}${'<i></i>'.repeat(2 - n)}</span>`;
 
-function indRow(r) {
+function indRow(r, maxBeta) {
   const on = state.ind === r.ind;
-  return `<button class="row cyc-ind ${on ? 'is-on' : ''}" data-ind="${esc(r.ind)}">
-    <span class="cyc-ind__beta"><b>${fmt(r.beta, 1)}</b><small>beta</small></span>
-    <span class="ident">
-      <span class="name">${esc(r.ind)}</span>
-      <span class="code">${dots(r.halves)} 前 ${r.b1.toFixed(1)}／後 ${r.b2.toFixed(1)} · ${r.cyc}／${r.n} 檔入選</span>
-    </span>
-    <span class="figures"><span class="value ${dir(r.yoy)}">${pct(r.yoy, 1)}</span><span class="price">現在年增</span></span>
+  const w = Math.max(0, Math.min(100, (r.beta / (maxBeta || 1)) * 100));
+  return `<button class="cyc-irow ${on ? 'is-on' : ''}" data-ind="${esc(r.ind)}">
+    <span class="cyc-irow__name">${esc(r.ind)}</span>
+    <span class="cyc-irow__beta"><i><b style="width:${w.toFixed(0)}%"></b></i><span class="num">${fmt(r.beta, 1)}</span></span>
+    <span class="cyc-irow__half num">${dots(r.halves)}${r.b1.toFixed(1)} / ${r.b2.toFixed(1)}</span>
+    <span class="cyc-irow__n num">${r.cyc} / ${r.n}<small> 檔入選</small></span>
+    <span class="cyc-irow__yoy num ${dir(r.yoy)}">${pct(r.yoy, 1)}</span>
   </button>`;
 }
+
+const indHead = () => `<div class="cyc-irow cyc-irow--head" aria-hidden="true"><span>產業</span><span>beta</span>
+  <span>前 / 後</span><span>入選 / 全部</span><span>現在年增</span></div>`;
 
 function industryCard(d) {
   const r = d.rules;
@@ -353,12 +364,14 @@ function industryCard(d) {
   const rest = d.industries.filter((x) => !isCyc(x)).sort((a, b) => b.beta - a.beta);
   const pass = (b, c) => b >= r.beta && c >= r.corr;
   const early = cyc.filter((x) => pass(x.b1, x.c1) && !pass(x.b2, x.c2)).map((x) => x.ind);
-  return `<section class="card">
+  const maxBeta = Math.max(...d.industries.map((x) => x.beta));
+  return `<section class="card cyc-inds">
     <h2>哪些產業是循環的 <small>成分股的中位數，點一下篩下面的清單</small></h2>
-    ${cyc.map(indRow).join('')}
+    ${indHead()}
+    ${cyc.map((x) => indRow(x, maxBeta)).join('')}
     <details class="cyc-more">
       <summary>不太跟景氣的 ${rest.length} 個產業</summary>
-      ${rest.map(indRow).join('')}
+      ${rest.map((x) => indRow(x, maxBeta)).join('')}
     </details>
     <p class="note">beta：景氣（中位數年增）動 1%，這個產業的營收年增動幾 %。「前／後」是前後兩半（以 ${esc(d.split)} 為界）各自的 beta，圓點是那一半是否 beta ≥ ${r.beta} 且相關 ≥ ${r.corr}。${early.length ? `只有前半成立的是${early.map(esc).join('、')}：
       後半段大家營收回升時它們沒跟上，這也是一種訊息。` : ''}</p>
@@ -380,7 +393,7 @@ function quadCard(d, list) {
   const cell = (p) => `<button class="cyc-quad__cell cyc-quad__cell--${p} ${state.phase === p ? 'is-on' : ''}" data-phase="${p}">
       <b>${count(p)}</b><span>${PHASE[p].label}</span><small>${PHASE[p].hint}</small>
     </button>`;
-  return `<section class="card">
+  return `<section class="card cyc-pos">
     <h2>循環位置 <small>${list.length} 檔各在哪一格，點一格篩清單</small></h2>
     <div class="cyc-quad">
       <span class="cyc-quad__y">年增為正</span>
@@ -470,7 +483,7 @@ function listCard(d, list) {
   // 「宜 X 月」驗不過（延續不到下一年）的那段是當期資料的警示，不收進說明卡
   const w = d.bestWalk;
   const bmOk = !w || !w.n || (w.t >= 2 && w.hit > 50);
-  return `<section class="card" id="list">
+  return `<section class="card cyc-list" id="list">
     <h2>循環股 <small>${rows.length} 檔，點一列展開</small></h2>
     ${drawer('cycle-list', '篩選與排序',
     [labelOf(VERS, state.ver).replace(/：.*/, ''), labelOf(SIZES, state.size), labelOf(SORTS, state.sort), labelOf(BMS, state.bm)].join(' · '),
@@ -500,7 +513,7 @@ function freshCard(d) {
     .sort((a, b) => b.rev - a.rev);
   if (!rows.length) return '';
   const shown = rows.slice(0, 10 * state.freshMore);
-  return `<section class="card">
+  return `<section class="card cyc-fresh">
     <h2>這一輪新跟上的 <small>${rows.length} 檔，依營收規模</small></h2>
     <p class="lede">前半段營收<b>不跟</b>景氣（相關 &lt; ${d.rules.fresh1}）、後半段才高度同步的。
       這比較像是<b>這一輪行情的主角</b>（AI、先進製程）把景氣線帶著走，不是傳統的循環股，所以不放進上面的名單。</p>
@@ -655,7 +668,7 @@ function seasonView() {
 
 function render() {
   const d = state.data;
-  const head = `<section class="card"><div class="controls cyc-tabs">${pills('tab', TABS, state.tab)}</div></section>`;
+  const head = `<div class="controls cyc-tabs cyc-tabbar">${pills('tab', TABS, state.tab)}</div>`;
   if (state.tab === 'season') {
     const z = state.season;
     $('#meta').textContent = z ? `股價 ${z.from} ～ ${z.to} · ${z.sample} 檔 · 已還原除權息` : '月曆';
@@ -665,7 +678,8 @@ function render() {
   }
   $('#meta').textContent = `營收 ${d.revMonth} · 樣本 ${d.sample} 檔 · 前後兩半以 ${d.split} 為界`;
   const list = pool(d);
-  $('#view').innerHTML = head + seasonCard(d) + indexCard(d) + industryCard(d) + quadCard(d, list) + listCard(d, list) + freshCard(d);
+  $('#view').innerHTML = `${head}<div class="cyc-grid">${indexCard(d)}${quadCard(d, list)}${industryCard(d)}
+    ${seasonCard(d)}${listCard(d, list)}${freshCard(d)}</div>`;
 }
 
 function bind() {
