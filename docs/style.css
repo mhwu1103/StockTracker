@@ -3597,6 +3597,166 @@ a.today-stock:hover { color: var(--accent); }
 .stock-more > summary { cursor: pointer; padding: 10px 14px; font-size: 12px; color: var(--accent); }
 .stock-more > .note:first-of-type { border-top: 0; }
 
+/* ---------- 說明卡收合（lib/fold.js） ----------
+ *
+ * 一般的 details.explain 是卡片裡一行小字「▸ 怎麼讀」，點開才是那幾段 .note；
+ * 整張卡收合寫成 details.card.explain，summary 裡放原本的 h2，標題列跟 .card > h2 一樣，
+ * 右邊多一個 ▸／▾。展開與否、第一次造訪展開一次都在 fold.js。
+ */
+details.explain > summary { cursor: pointer; list-style: none; }
+details.explain > summary::-webkit-details-marker { display: none; }
+
+details.explain:not(.card):not(.pair-note) { border-top: 1px solid var(--line); }
+details.explain:not(.card):not(.pair-note) > summary {
+  padding: 10px 14px;
+  font-size: 12px;
+  color: var(--accent);
+}
+details.explain:not(.card):not(.pair-note) > summary::before {
+  content: '▸';
+  display: inline-block;
+  width: 1em;
+  transition: transform .15s;
+}
+details.explain:not(.card):not(.pair-note)[open] > summary::before { transform: rotate(90deg); }
+details.explain > .note:first-of-type { border-top: 0; }
+
+details.card.explain > summary > h2 {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin: 0;
+  padding: 12px 14px;
+  font-size: 14px;
+}
+details.card.explain > summary > h2 small { color: var(--muted); font-weight: 400; }
+details.card.explain > summary > h2::after {
+  content: '▸';
+  margin-left: auto;
+  color: var(--muted);
+  font-weight: 400;
+  transition: transform .15s;
+}
+details.card.explain[open] > summary > h2 { border-bottom: 1px solid var(--line); }
+details.card.explain[open] > summary > h2::after { transform: rotate(90deg); }
+/* 獨立頁那種沒有 h2、整張就是說明的卡：summary 本身當標題列 */
+details.card.explain > summary:not(:has(h2)) { padding: 12px 14px; font-size: 14px; font-weight: 700; }
+
+/* 美股、日韓、四市那種 .pair-note 說明塊：標題本來就是小字大寫，收起來只剩標題那一行 */
+details.pair-note.explain > summary > h2 { display: flex; margin: 0; }
+details.pair-note.explain > summary > h2::after { content: '▸'; margin-left: auto; transition: transform .15s; }
+details.pair-note.explain[open] > summary > h2 { margin-bottom: 9px; }
+details.pair-note.explain[open] > summary > h2::after { transform: rotate(90deg); }
+
+@media (prefers-reduced-motion: reduce) {
+  details.explain > summary::before,
+  details.explain > summary > h2::after { transition: none; }
+}
+
+/* ---------- 手機條件抽屜（lib/fold.js 的 Fold.drawer） ----------
+ *
+ * 電腦版：鈕、抽屜頭、陰影都不出現，條件原樣排在原處。
+ * 手機：條件收成一顆「條件（已選 N）」鈕，點開從底部滑出，結果直接排在第一屏。
+ * 條件還是頁面原本的 DOM（事件委派照舊），只是被 position: fixed 挪到底部。
+ */
+.cdrawer__btn,
+.cdrawer__head,
+.cdrawer__shade { display: none; }
+
+@media (max-width: 767px) {
+  .cdrawer { margin-bottom: 12px; }
+  /* 卡片裡的（景氣頁）：卡片本身沒有內距，鈕要自己留邊 */
+  .card > .cdrawer { margin: 12px 14px 4px; }
+  .cdrawer__btn {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    min-height: 44px;
+    padding: 8px 14px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--surface);
+    color: var(--text);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+  .cdrawer__label { flex: 1 1 auto; min-width: 0; display: flex; align-items: baseline; gap: 8px; }
+  .cdrawer__label b { flex: none; font-size: 14px; color: var(--accent); }
+  .cdrawer__label small {
+    min-width: 0;
+    font-size: 12px;
+    color: var(--muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .cdrawer__btn i { flex: none; font-style: normal; color: var(--muted); }
+
+  .cdrawer__panel { display: none; }
+  .cdrawer.is-open .cdrawer__shade {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 40;
+    background: rgb(0 0 0 / .45);
+  }
+  .cdrawer.is-open .cdrawer__panel {
+    display: block;
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 41;
+    max-height: 80vh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 0 12px calc(16px + env(safe-area-inset-bottom));
+    background: var(--surface);
+    border-radius: 16px 16px 0 0;
+    box-shadow: 0 -6px 24px rgb(0 0 0 / .2);
+    outline: none;
+  }
+  .cdrawer__head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    margin: 0 -12px 10px;
+    padding: 12px 12px 10px;
+    background: var(--surface);
+    border-bottom: 1px solid var(--line);
+  }
+  .cdrawer__head > b { font-size: 15px; }
+  .cdrawer__done {
+    min-height: 36px;
+    padding: 6px 14px;
+    border: 0;
+    border-radius: 999px;
+    background: var(--accent);
+    color: #fff;
+    font: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  /* 抽屜裡的條件不用再留卡片底下那段空白 */
+  .cdrawer__panel > .conds,
+  .cdrawer__panel > .controls { margin-bottom: 0; }
+  html.cdrawer-on,
+  html.cdrawer-on body { overflow: hidden; }
+}
+
+@media (max-width: 767px) and (prefers-reduced-motion: no-preference) {
+  /* 只在按鈕打開的那一下滑出；開著時按條件會整頁重畫，那時不能每按一次就再滑一次 */
+  .cdrawer.is-opening .cdrawer__panel { animation: cdrawer-up .18s ease-out; }
+}
+@keyframes cdrawer-up { from { transform: translateY(24px); opacity: .6; } to { transform: none; opacity: 1; } }
+
 /* 規則判定三行 */
 .judge-row { padding: 10px 14px 0; border-bottom: 1px solid var(--line); }
 .judge-row:last-child { border-bottom: 0; }
