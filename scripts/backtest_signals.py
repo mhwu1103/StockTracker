@@ -9,9 +9,16 @@
 beat＝報酬高於同群當日中位數的比例（50% 是沒有鑑別力）。
 t 值以「日」為單位：先算每個訊號日的平均超額，再對這些日平均做 t 檢定（同日事件高度相關），
 持有期重疊的部分用 Newey-West（lag = h−1）修正。[前半/後半] 是把訊號日切兩段各自的平均超額。
+報酬用還原除權息的價（gooaye.Prices 的還原因子，跟策略頁、MK 頁同一套）：2026-12 以前是原始價，
+持有期間碰到除息就少算一次殖利率，高殖利率的族群在 6～8 月系統性偏低。
 """
-import json, glob, os, math, statistics as st
+import json, glob, os, math, statistics as st, sys
 from collections import defaultdict
+
+from gooaye import Prices
+
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8")      # Windows 的主控台預設 cp950，印不出 ≥
 
 D = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "docs", "data")
 def load(p):
@@ -30,10 +37,20 @@ for d in dates:
         for k, dst in (("o", O), ("h", H), ("l", L), ("c", C)):
             dst.setdefault(d, {}).update(x[k])
 di = {d: i for i, d in enumerate(dates)}
+# 還原因子：cum[code][i] 是到第 i 天為止所有除權息（與分割、減資）因子的乘積
+_P = Prices()
+assert _P.dates == dates, "close/ 的交易日跟 gooaye.Prices 讀到的不一樣"
+CUM = _P.cum
+del _P
 def common(code):
     return len(code) == 4 and code.isdigit() and not code.startswith("0")
 
 HZ = (1, 5, 10, 20)
+# 印表的順序：做波段看一個月，20 日放第一欄
+HZ_SHOW = (20, 1, 5, 10)
+# 散戶來回一趟的成本：手續費 0.1425% × 2（不打折）＋證交稅 0.3%。超額是跟同群的被動平均比，
+# 成本只有照訊號買賣的那一邊要付，所以「扣成本」就是平均超額直接減掉它
+COST = 0.585
 # 只評估某一段的訊號日（訊號照樣用全部資料算，均線等指標的暖身不受影響）：
 #   BT_FROM=2024-08-16 python scripts/backtest_signals.py
 BT_FROM = os.environ.get("BT_FROM", "0000")
@@ -57,7 +74,9 @@ for i, d in enumerate(dates):
                 continue
             c = C[ed].get(code)
             if c:
-                r[code] = c / o - 1
+                cu = CUM.get(code)
+                # 隔天開盤已經是除權息後的價；之後到出場日之間的除權息要還原回來
+                r[code] = c / o * (cu[i + 1] / cu[i + h] if cu else 1.0) - 1
         if r:
             fwd[h][d] = r
             bench[h][d] = st.mean(r.values())
@@ -448,9 +467,12 @@ def fmt(s):
     if not s:
         return f"{'—':>34}"
     return f"{s['mean']:+6.2f}% beat{s['hit']:3.0f} t{s['t']:+5.1f} [{s['h1']:+5.1f}/{s['h2']:+5.1f}]"
+print(f"每一列：20 日扣成本（−{COST}%）｜20 日｜1／5／10 日")
 for r in sorted(res, key=lambda r: r["group"]):
-    print(f"{r['group']:<8} {r['name']:<26} {r['uni']:<6} n={r['events']:<6} | " +
-          " | ".join(f"{h}d {fmt(r['h'][h])}" for h in HZ))
+    net = r["h"][20]["mean"] - COST if r["h"].get(20) else None
+    print(f"{r['group']:<8} {r['name']:<26} {r['uni']:<6} n={r['events']:<6} | "
+          + (f"20d扣成本 {net:+6.2f}% | " if net is not None else f"20d扣成本 {'—':>7} | ")
+          + " | ".join(f"{h}d {fmt(r['h'][h])}" for h in HZ_SHOW))
 
 
 # ---------------- 多空對照：同一個門檻的「買方 − 賣方」----------------
@@ -483,7 +505,7 @@ print()
 print("多空對照（同日兩邊都有訊號的日子，買方平均 − 賣方平均）")
 for a, b in PAIRS:
     cells = []
-    for h in HZ:
+    for h in HZ_SHOW:
         ma, mb = day_means(SIG[a][1], h), day_means(SIG[b][1], h)
         ds = sorted(set(ma) & set(mb))
         if len(ds) < 10:
