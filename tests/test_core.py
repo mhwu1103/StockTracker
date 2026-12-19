@@ -253,3 +253,32 @@ def test_next_trade_day_prefers_disposal_schedule():
 def test_next_trade_day_skips_weekend_but_is_unsure():
     assert nt.next_trade_day("2026-12-18", None, {}) == ("2026-12-21", False)
     assert nt.next_trade_day("2026-12-16", None, {}) == ("2026-12-17", False)
+
+
+# --------------------------------------------------------------------------- #
+# 實盤帳本：只增不改，重算對不上時要講出來
+# --------------------------------------------------------------------------- #
+def test_strategy_ledger_appends_and_flags_drift(tmp_path, monkeypatch):
+    import build_strategy as bs
+    monkeypatch.setattr(bs, "LEDGER", str(tmp_path / "ledger.json"))
+    t1 = {"c": "2330", "n": "台積電", "ind": "半導體業", "sd": "2026-11-02", "ed": "2026-11-03",
+          "xd": "2026-12-01", "r": 5.0}
+    live = {"from": "2026-11-02", "started": True, "trades": [t1],
+            "curve": {"dates": ["2026-11-03", "2026-11-04"], "eq": [1.0, 1.01], "bench": [1.0, 1.0]}}
+    assert bs.update_ledger({"a": live}) == []
+
+    # 第二天：原始檔被修剪、少了第一天；新出場一筆；舊的那筆照樣算得出來
+    t2 = {**t1, "c": "2454", "ed": "2026-11-04", "xd": "2026-12-02", "r": -2.0}
+    live2 = {**live, "trades": [t2, t1],
+             "curve": {"dates": ["2026-11-04", "2026-11-05"], "eq": [1.01, 1.02], "bench": [1.0, 1.01]}}
+    assert bs.update_ledger({"a": live2}) == []
+    acc = json.loads((tmp_path / "ledger.json").read_text(encoding="utf-8"))["accounts"]["a"]
+    assert [t["c"] for t in acc["trades"]] == ["2330", "2454"]
+    assert acc["d"] == ["2026-11-03", "2026-11-04", "2026-11-05"]      # 被修剪的第一天還在
+
+    # 重算出來的舊交易不一樣：帳本不改，回報對不上
+    live3 = {**live2, "trades": [t2, {**t1, "r": 4.0}]}
+    drift = bs.update_ledger({"a": live3})
+    assert len(drift) == 1 and "2330" in drift[0]
+    acc = json.loads((tmp_path / "ledger.json").read_text(encoding="utf-8"))["accounts"]["a"]
+    assert acc["trades"][0]["r"] == 5.0

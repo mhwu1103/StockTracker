@@ -19,7 +19,9 @@ B、C 的實盤追蹤從 LIVE_FROM_B／LIVE_FROM_C 開始，B 還要 events/、C
 - **近一年**是最近 YEAR 個交易日照同一套規則跑一次，讓頁面在實盤累積起來之前也有東西看；它每天往前滾，
   不是固定的一段
 - 網站的每日原始檔只留 730 天，實盤追蹤需要 LIVE_FROM 前 60 個交易日起的資料，大約 2028-07 會被修剪掉。
-  到那之前要改成把已出場的交易寫進檔案、從上次的持股接著算
+  第一步（2026-12）：每天把四個帳已出場的交易與每日淨值寫進 strategy_ledger.json，**只增不改**——原始檔
+  被修剪之後紀錄還在；重算出來的跟帳本上已經記下的對不上時印出警告（「資料不回頭改」這個前提破了）。
+  第二步（2028-07 之前要做）：模擬器改成從帳本上次的持股與現金接著算，不再需要 LIVE_FROM 起的原始檔
 
 排在 build_history.py 之後（要 exright/ 與最新的 close/），value/rev 也要已經更新。
 """
@@ -42,6 +44,7 @@ LIVE_FROM_CAND = "2026-11-16"   # 候選版（創 250 日新高＋營收創高�
                                 # 網站只留 730 天，大約 2027-11 起算不出來——到那之前要決定採不採用
 YEAR = 250
 OUT = os.path.join(SITE, "strategy.json")
+LEDGER = os.path.join(SITE, "strategy_ledger.json")
 TPE = timezone(timedelta(hours=8))
 
 # 5 年回測（2022-04 ～ 2026-10，長歷史，scripts/backtest_strategy.py）。數字的出處與算法在 BACKTEST.md。
@@ -167,6 +170,57 @@ def futures_note():
 
 def pct(x, d=1):
     return None if x is None or not np.isfinite(x) else round(float(x) * 100, d)
+
+
+def update_ledger(accounts: dict) -> list:
+    """把每個帳的已出場交易與每日淨值併進 strategy_ledger.json（只增不改）。回傳對不上的地方。
+
+    accounts：帳名 -> 頁面用的 live dict（track() 的第一個回傳值）。已經記下的交易（同一檔同一個進場日）
+    與日子不覆寫；重算出來不一樣就列進回傳值，由呼叫的人印出來。帳本裡有、這次沒算到的（原始檔被修剪掉）照留。
+    """
+    try:
+        with open(LEDGER, encoding="utf-8") as f:
+            ledger = json.load(f)
+    except (OSError, ValueError):
+        ledger = {"v": 1, "accounts": {}}
+    drift = []
+    for name, live in accounts.items():
+        if not live or not live.get("started"):
+            continue
+        acc = ledger["accounts"].setdefault(name, {"from": live["from"], "trades": [], "d": [], "eq": [], "bench": []})
+        if acc["from"] != live["from"]:
+            drift.append(f"{name}：起點從 {acc['from']} 變成 {live['from']}，帳本照舊不動")
+            continue
+        known = {(t["c"], t["ed"]): t for t in acc["trades"]}
+        for t in reversed(live.get("trades") or []):          # live 是新的在前，帳本照時間排
+            rec = {k: t[k] for k in ("c", "n", "sd", "ed", "xd", "r")}
+            old = known.get((rec["c"], rec["ed"]))
+            if old is None:
+                acc["trades"].append(rec)
+                known[(rec["c"], rec["ed"])] = rec
+            elif (old["xd"], old["r"]) != (rec["xd"], rec["r"]):
+                drift.append(f"{name}：{rec['c']} {rec['ed']} 進場那筆，帳本記 {old['xd']} 出 {old['r']}%，"
+                             f"這次算出 {rec['xd']} 出 {rec['r']}%")
+        acc["trades"].sort(key=lambda t: (t["xd"], t["ed"], t["c"]))
+        cur = live.get("curve") or {}
+        at = {d: i for i, d in enumerate(acc["d"])}
+        for d, e, b in zip(cur.get("dates") or [], cur.get("eq") or [], cur.get("bench") or []):
+            i = at.get(d)
+            if i is None:
+                if acc["d"] and d < acc["d"][-1]:
+                    continue                                # 比帳本最後一天早又沒記過的：不往中間插
+                acc["d"].append(d)
+                acc["eq"].append(e)
+                acc["bench"].append(b)
+            elif d != acc["d"][-1] and (abs(acc["eq"][i] - e) > 1e-4 or abs(acc["bench"][i] - b) > 1e-4):
+                drift.append(f"{name}：{d} 淨值帳本記 {acc['eq'][i]}，這次算出 {e}")
+            elif d == acc["d"][-1]:
+                # 最後一天可能是盤後重跑（資料補齊），以這次的為準
+                acc["eq"][i], acc["bench"][i] = e, b
+    ledger["updated"] = datetime.now(TPE).isoformat(timespec="seconds")
+    with open(LEDGER, "w", encoding="utf-8") as f:
+        json.dump(ledger, f, ensure_ascii=False, separators=(",", ":"))
+    return drift
 
 
 def main() -> int:
@@ -397,6 +451,11 @@ def main() -> int:
     }
     with open(OUT, "w", encoding="utf-8") as f:
         json.dump(out, f, ensure_ascii=False, separators=(",", ":"))
+    drift = update_ledger({"a": live, "b": live_b, "c": live_c, "cand": live_x})
+    if drift:
+        print(f"! 實盤帳本有 {len(drift)} 處跟這次重算對不上（帳本照舊）：")
+        for line in drift[:10]:
+            print(f"    {line}")
     ls = live.get("stats") or {}
     print(f"{dates[last]}：訊號 {len(signals)} 檔，明天空位 {free}、要買 {n_buy} 檔；"
           f"實盤{'自 ' + LIVE_FROM if li is not None else '尚未開始（' + LIVE_FROM + ' 起）'}"
