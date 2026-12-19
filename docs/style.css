@@ -4039,3 +4039,17 @@ details.pair-note.explain[open] > summary > h2::after { transform: rotate(90deg)
   .bt-table th:nth-child(6), .bt-table td:nth-child(6) { display: none; }
   .bt-table th:first-child { min-width: 9.5em; }
 }
+
+/* 個股頁「過去訊號」 */
+.stock-sigs > summary { cursor: pointer; list-style: none; }
+.stock-sigs > summary::-webkit-details-marker { display: none; }
+.stock-sigs > summary h2::before { content: '▸ '; color: var(--muted); }
+.stock-sigs[open] > summary h2::before { content: '▾ '; }
+.sig-table td small { display: block; color: var(--muted); font-size: 11px; }
+.sig-table tr.is-few td, .sig-table tr.is-few th { color: var(--muted); }
+.sig-table tr.is-few td.up, .sig-table tr.is-few td.down { opacity: .55; }
+.sig-h { font-size: 14px; margin: 12px 0 4px; }
+.sig-list { margin: 0; padding-left: 18px; font-size: 13px; }
+.sig-list li { margin: 3px 0; }
+.sig-list .sig-date { color: var(--muted); font-variant-numeric: tabular-nums; }
+.sig-list small { color: var(--muted); }

@@ -3973,6 +3973,7 @@ async function renderWatchGrid(view) {
 const STOCK_SECTIONS = [
   { id: 'kline', label: '走勢' },
   { id: 'judge', label: '規則判定' },
+  { id: 'sigs', label: '過去訊號' },
   { id: 'chips', label: '籌碼' },
   { id: 'fund', label: '基本面' },
   { id: 'struct', label: '結構' },
@@ -4008,6 +4009,127 @@ let stockObservers = [];
 // 規則判定那幾份全市場檔載過一次之後，之後每次重畫（換門檻、換 k、換日期）都先算好再整頁換上去，
 // 不再先放「載入中…」：那一段一縮，手機上整頁的高度跟著縮，捲動位置會被夾掉、正在看的那段往上跳
 let stockJudgeLoaded = false;
+
+// --------------------------------------------------------------------------
+// 個股頁「過去訊號」：這一檔過去出過哪些訊號、每次之後 20 個交易日漲跌多少
+//
+// 定義跟 scripts/backtest_signals.py 一樣（選股頁頂上「歷史回測」的數字就是它算的），
+// 只是那邊是全市場平均、減掉同群；這裡是單一檔、沒減任何東西，所以旁邊放「這檔隨便哪天買」當對照。
+// 進出場也一樣：訊號隔天開盤進、第 20 個交易日收盤出，中間除權息的部分加回來（還原）。
+// --------------------------------------------------------------------------
+const SIG_H = 20;
+const SIG_DEFS = [
+  ['vol20', '爆量收紅（≥5千張、20 日量新高）', '爆量收紅'],
+  ['vol20dn', '爆量收黑（≥5千張、20 日量新高）', '爆量收黑'],
+  ['ma20up', '站上 MA20', '站上 MA20'],
+  ['ma20dn', '跌破 MA20', '跌破 MA20'],
+  ['ma4up', '剛變四線全上', '剛變四線全上'],
+  ['ma4dn', '剛變四線全下', '剛變四線全下'],
+  ['macdup', 'MACD 黃金交叉', 'MACD 黃金交叉'],
+  ['macddn', 'MACD 死亡交叉', 'MACD 死亡交叉'],
+  ['tuy', '土洋同買（各 ≥0.3 億）', '土洋同買'],
+  ['tus', '土洋同賣（各 ≥0.3 億）', '土洋同賣'],
+];
+
+/** rows：[{date,o,h,l,c,v}]（未還原）、factors：{除權息日: 參考價÷前收}、insti：instiStockRows 的結果 */
+function stockSignalEvents(rows, factors, insti) {
+  const n = rows.length;
+  const c = rows.map((r) => r.c);
+  const ma = {};
+  [5, 10, 20, 60].forEach((k) => {
+    ma[k] = new Array(n).fill(null);
+    let sum = 0;
+    for (let i = 0; i < n; i += 1) {
+      sum += c[i];
+      if (i >= k) sum -= c[i - k];
+      if (i >= k - 1) ma[k][i] = sum / k;
+    }
+  });
+  const macd = klineIndicator('macd', rows);
+  const ev = Object.fromEntries(SIG_DEFS.map(([k]) => [k, []]));
+  const all4 = (i, cmp) => [5, 10, 20, 60].every((k) => ma[k][i] !== null && cmp(c[i], ma[k][i]));
+  for (let i = 1; i < n; i += 1) {
+    const m = ma[20][i]; const pm = ma[20][i - 1];
+    if (m !== null && pm !== null) {
+      if (c[i - 1] <= pm && c[i] > m) ev.ma20up.push(i);
+      if (c[i - 1] >= pm && c[i] < m) ev.ma20dn.push(i);
+    }
+    if (ma[60][i - 1] !== null) {
+      if (all4(i, (a, b) => a > b) && !all4(i - 1, (a, b) => a > b)) ev.ma4up.push(i);
+      if (all4(i, (a, b) => a < b) && !all4(i - 1, (a, b) => a < b)) ev.ma4dn.push(i);
+    }
+    const [d0, e0, d1, e1] = [macd.a[i - 1], macd.b[i - 1], macd.a[i], macd.b[i]];
+    if (d0 !== null && d1 !== null) {
+      if (d0 <= e0 && d1 > e1) ev.macdup.push(i);
+      if (d0 >= e0 && d1 < e1) ev.macddn.push(i);
+    }
+    // 20 日量新高：比前 19 天都大（含當天的 20 天裡最大），而且 ≥5,000 張
+    if (i >= 19 && rows[i].v !== null && rows[i].v >= 5000) {
+      let hi = true;
+      for (let j = i - 19; j < i; j += 1) if (rows[j].v !== null && rows[j].v >= rows[i].v) { hi = false; break; }
+      if (hi && rows[i].c > rows[i].o) ev.vol20.push(i);
+      if (hi && rows[i].c < rows[i].o) ev.vol20dn.push(i);
+    }
+  }
+  const at = new Map(rows.map((r, i) => [r.date, i]));
+  insti.forEach((r) => {
+    const i = at.get(r.date);
+    if (i === undefined) return;
+    if (r.fo >= 0.3 && r.tr >= 0.3) ev.tuy.push(i);
+    if (r.fo <= -0.3 && r.tr <= -0.3) ev.tus.push(i);
+  });
+  // 第 i 天出訊號 → 第 i+1 天開盤進、第 i+H 天收盤出；(進場日, 出場日] 之間的除權息因子都除掉
+  const fwd = (i) => {
+    const e = i + 1;
+    if (e >= n || !rows[e].o) return null;
+    const x = Math.min(i + SIG_H, n - 1);
+    let adj = 1;
+    for (let j = e + 1; j <= x; j += 1) adj *= factors[rows[j].date] || 1;
+    return { r: (rows[x].c / rows[e].o / adj - 1) * 100, done: i + SIG_H < n };
+  };
+  return { ev, fwd };
+}
+
+const sigAvg = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
+
+function stockSignalsHtml(rows, factors, insti, stats) {
+  if (rows.length < 80) return '<p class="hint">K 線不到 80 天，均線與 MACD 還沒暖身完，先不算。</p>';
+  const { ev, fwd } = stockSignalEvents(rows, factors, insti);
+  // 對照組：這一檔「隨便哪一天」買進、同樣抱 20 天（每一天都算一次）
+  const base = [];
+  for (let i = 0; i < rows.length; i += 1) { const f = fwd(i); if (f && f.done) base.push(f.r); }
+  const baseAvg = sigAvg(base);
+  const baseUp = base.length ? (base.filter((x) => x > 0).length / base.length) * 100 : null;
+  const pct = (v) => (v === null ? '—' : `${v > 0 ? '+' : ''}${num(v, 1)}%`);
+  const recent = [];
+  const body = SIG_DEFS.map(([k, full, short]) => {
+    const done = []; let live = 0;
+    ev[k].forEach((i) => {
+      const f = fwd(i);
+      if (!f) return;
+      if (f.done) done.push(f.r); else live += 1;
+      recent.push({ date: rows[i].date, short, f });
+    });
+    const avg = sigAvg(done);
+    const up = done.length ? (done.filter((x) => x > 0).length / done.length) * 100 : null;
+    const mk = stats && stats.rows[full];
+    const few = done.length < 5;
+    return `<tr class="${few ? 'is-few' : ''}"><th>${esc(short)}</th><td>${done.length}${live ? `<small>＋${live} 未滿 20 天</small>` : ''}</td>
+      <td class="${avg === null ? '' : trend(avg)}">${pct(avg)}</td><td>${up === null ? '—' : `${num(up, 0)}%`}</td>
+      <td class="${mk ? trend(mk.m) : ''}">${mk ? pct(mk.m) : '—'}</td></tr>`;
+  }).join('');
+  recent.sort((a, b) => (a.date < b.date ? 1 : -1));
+  const last = recent.slice(0, 10).map((x) => `<li><span class="sig-date">${esc(x.date)}</span> ${esc(x.short)}
+    <b class="${trend(x.f.r)}">${pct(x.f.r)}</b>${x.f.done ? '' : '<small>（還沒滿 20 天，到今天為止）</small>'}</li>`).join('');
+  return `<p class="note">${esc(rows[0].date)} 起 ${rows.length} 個交易日。訊號隔天開盤買、第 20 個交易日收盤賣，除權息還原。
+    對照：這檔<b>隨便哪一天</b>買、一樣抱 20 天，平均 <b class="${trend(baseAvg)}">${pct(baseAvg)}</b>、上漲 ${baseUp === null ? '—' : `${num(baseUp, 0)}%`}——
+    訊號那一列要比這個好，才算這檔吃這個訊號。</p>
+    <div class="table-wrap"><table class="bt-table sig-table"><thead><tr><th>訊號</th><th>次數</th><th>之後 20 日</th><th>上漲</th>
+      <th>全市場超額</th></tr></thead><tbody>${body}</tbody></table></div>
+    ${last ? `<h3 class="sig-h">最近 10 次</h3><ul class="sig-list">${last}</ul>` : ''}
+    <p class="note">次數不到 5 次的列是灰的：一兩次的結果大多是運氣。「全市場超額」是同一個訊號在所有股票上平均跑贏同群多少
+      （選股頁頂上的「歷史回測」），跟這一檔的漲跌不是同一把尺，只用來看方向。這不是勝率保證，個股的樣本很小。</p>`;
+}
 
 /** el 捲到可視範圍附近（上下各多 400px）才跑 fn，只跑一次 */
 function stockWhenNear(el, fn) {
@@ -4132,6 +4254,7 @@ function jumpToStockSection(id) {
   const target = document.getElementById(`sec-${id}`);
   const bar = $('.stock-anchors');
   if (!target) return;
+  if (target.tagName === 'DETAILS') target.open = true;     // 收合的段（過去訊號）跳過去就打開
   const cover = bar ? (parseFloat(bar.style.top) || 0) + bar.offsetHeight + 8 : 0;
   if (wide.matches) {
     const pane = $('#view');
@@ -4455,6 +4578,10 @@ async function renderStock(view, code) {
       <h2>規則判定 <small>三派各自怎麼看這一檔</small></h2>
       <div id="judge-body">${judgeHtml || '<p class="hint">載入中…</p>'}</div>
     </section>
+    <details class="card stock-sigs" id="sec-sigs">
+      <summary><h2>過去訊號 <small>這一檔出過哪些訊號、之後 20 日漲跌</small></h2></summary>
+      <div id="sigs-body"><p class="hint">載入中…</p></div>
+    </details>
     <div id="sec-chips" class="stock-sec">
     <section class="card">
       <h2>三大法人買賣超 <small>${insti.length
@@ -4562,6 +4689,28 @@ async function renderStock(view, code) {
     });
   }
   placeStockAnchors();
+
+  // 過去訊號：點開才載全部 K 線（月檔有快取，畫週／月 K 時載過就不用再抓）
+  const sigBox = $('#sec-sigs');
+  if (sigBox) {
+    const paintSigs = async () => {
+      if (!sigBox.open || sigBox.dataset.done) return;
+      sigBox.dataset.done = '1';
+      const body = $('#sigs-body');
+      try {
+        const rows = fillCandles(await loadKlineAuto(code, market, '0000-01', state.date.slice(0, 7)))
+          .filter((r) => r.date <= state.date && r.o);
+        const [ex, stats] = await Promise.all([
+          rows.length ? loadStockEvents(code, rows[0].date, rows[rows.length - 1].date) : { factors: {} },
+          loadSignalStats()]);
+        if (paint === stockPaint && body.isConnected) body.innerHTML = stockSignalsHtml(rows, ex.factors || {}, instiAll, stats);
+      } catch (err) {
+        if (body.isConnected) body.innerHTML = `<p class="hint">${esc(err.message)}</p>`;
+      }
+    };
+    sigBox.addEventListener('toggle', paintSigs);
+    paintSigs();       // 重畫前是打開的（reopen 已經把它打開）就直接算
+  }
 
   // 規則判定：捲到附近才載那幾份全市場檔（載過了上面已經放好，不用再等）
   if (!judgeHtml) {
