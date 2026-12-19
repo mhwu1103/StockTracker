@@ -30,8 +30,11 @@
  *   height     slot 用：容器高度（px），不給就用 .chart-box 的預設
  */
 window.LWChart = (function () {
-  // 版號釘死，跟 app.js 的 KLINE_CDN 同一個網址（同一份快取）。升級要重看 API
-  const CDN = 'https://cdn.jsdelivr.net/npm/lightweight-charts@5.4.0/dist/lightweight-charts.standalone.production.js';
+  // 放在自己的網站上（docs/vendor/，授權 lightweight-charts-LICENSE.txt），不從 CDN 抓：CDN 掛掉或被公司網路
+  // 擋掉時全站的圖都會出不來，service worker 也要等看過一次才有快取（現在 sw.js 的 SHELL 直接預載）。
+  // 檔名帶版號，內容永遠不變；升級就換一個檔名，並重看 API。來源是 npm 的 lightweight-charts@5.4.0
+  // dist/lightweight-charts.standalone.production.js，sha256 c46c8cf0…7f48cbd
+  const CDN = 'vendor/lightweight-charts-5.4.0.js';
 
   let loading = null;
   function load() {
