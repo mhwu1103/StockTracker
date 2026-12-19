@@ -1293,8 +1293,8 @@ async function renderEntry(view) {
         本來就罕見（${g.rows[0].n} 筆）。少於 ${data.min} 筆的那一格留白，不給數字：
         十幾筆的中位數只是噪音。</p>` : ''}
     </section>`).join('')}
-    <section class="card">
-      <h2>這一頁在講什麼 <small>以及不能拿它講什麼</small></h2>
+    <details class="card explain" data-fold="entry">
+      <summary><h2>這一頁在講什麼 <small>以及不能拿它講什麼</small></h2></summary>
       <p class="note"><b>這是歷史統計描述，不是訊號，也不是投資建議。</b>它回答的是
         「過去這一群後來怎麼走」，沒有回答「為什麼」，更沒有回答「下一次會怎樣」。</p>
       <p class="note">表格給的是<b>中位數與四分位</b>，不是平均。+20 日的平均是 +4.9%、
@@ -1314,7 +1314,7 @@ async function renderEntry(view) {
         那份的起點就是這份統計的起點，${data.n} 筆是這樣來的。</p>
       <p class="note">這一頁<b>不吃頂部的日期與範圍選單</b>：它是整段歷史的彙總，不是某一天的
         快照。市場的差別在上面「依市場」那張表裡。</p>
-    </section>`;
+    </details>`;
 }
 
 // --------------------------------------------------------------------------
@@ -1508,8 +1508,8 @@ async function renderPeriod(view) {
       periodList(rookies.slice(0, PERIOD_SIDE), inRange.length,
         (r) => `${r.first} 首次 · 之後 ${r.top} 天在榜`),
       `這段期間沒有任何一檔是新進榜（都是原本就在榜上的）`)}
-    <section class="card">
-      <h2>這一頁在講什麼 <small>以及不能拿它講什麼</small></h2>
+    <details class="card explain" data-fold="period">
+      <summary><h2>這一頁在講什麼 <small>以及不能拿它講什麼</small></h2></summary>
       <p class="note">全站其他頁的維度都是「日」。一檔爆量一天就掉下去的，跟一檔連著二十天
         都排在中段的，在日維度上看起來沒差多少，<b>累計起來差很多</b> —— 這一頁就是為了
         把那個差別顯出來。「累計成交值」看錢集中在哪，「進榜天數」看誰是常客。</p>
@@ -1518,7 +1518,7 @@ async function renderPeriod(view) {
         抓二十幾個。</p>
       <p class="note">成交值大不等於漲。這三張榜講的都是<b>量</b>，不是價 ——
         量能集中的那幾檔裡，漲的跌的都有。要看價，去個股頁或「後續」頁。</p>
-    </section>`;
+    </details>`;
 }
 
 // --------------------------------------------------------------------------
@@ -1631,8 +1631,8 @@ async function renderBurst(view) {
     ${listCard(`${state.date} ${onlyRed ? '爆量收紅' : '爆量'}`, `${conditions}　依成交量排序`,
       burstList(hits, baseMap),
       `${state.date} 沒有符合這${onlyRed ? '三' : '兩'}個條件的股票，把門檻放寬看看`)}
-    <section class="card">
-      <h2>這些條件在看什麼</h2>
+    <details class="card explain" data-fold="burst">
+      <summary><h2>這些條件在看什麼</h2></summary>
       <p class="note">「量 &gt; ${num(minLots, 0)} 張」是絕對量的門檻，濾掉小型股平常的碎量；
         「創 ${minHigh} 日新高」是拿它跟自己的過去比，同一檔股票天天都有量不算，要比前 ${minHigh} 個交易日都大才算。
         這兩個講的都是量。</p>
@@ -1649,7 +1649,7 @@ async function renderBurst(view) {
         新高天數最多算到 ${VOL_HIGH_MAX} 天，顯示成 ${VOL_HIGH_MAX}+ 的實際可能更長。</p>
       <p class="note">名次與 NEW／▲▼ 是成交值在${esc(scopeLabel())}裡的排名與對比前一交易日的變化，
         跟這些條件無關，只是拿來對照這檔在榜上的位置。這是條件篩選的結果，不是買賣訊號。</p>
-    </section>`;
+    </details>`;
 }
 // --------------------------------------------------------------------------
 // 分頁：均線（剛站上／剛跌破 5／10／20／60 日線）
@@ -1866,8 +1866,8 @@ async function renderMa(view) {
       `榜上前 ${TOP} 名　${days ? '穿越越新的排越前面' : '天數短的排前面'}`,
       maList(hits, baseMap, win),
       `${state.date} 榜上沒有${picked.length ? `${picked.join('、')}、而且` : ''}${span}${verb} ${win} 日線的股票，把天數或線別換一個看看`)}
-    <section class="card">
-      <h2>這一頁在看什麼</h2>
+    <details class="card explain" data-fold="ma">
+      <summary><h2>這一頁在看什麼</h2></summary>
       <p class="note">均線是收盤價的算術平均：${win} 日線就是含今天在內最近 ${win} 個交易日的收盤均價。
         「站上」是收盤價高於均線，「跌破」是收盤價不高於均線（剛好相等算在跌破那一側）。
         「近 N 日」數的是連續站上／跌破的天數：1 是今天剛穿越，3 是今天為穿越後的第 3 天——
@@ -1894,7 +1894,7 @@ async function renderMa(view) {
         那一天的「跌破」可能只是除息造成的。</p>
       <p class="note">名次與 NEW／▲▼ 是成交值在${esc(scopeLabel())}裡的排名與對比前一交易日的變化，跟均線無關。
         這是條件篩選的結果，不是買賣訊號。</p>
-    </section>`;
+    </details>`;
 }
 
 // --------------------------------------------------------------------------
@@ -2144,8 +2144,8 @@ async function renderMacd(view) {
       forecast
         ? `${state.date} 榜上沒有一檔${stackText ? `${stackText.trim()}、` : ''}在漲跌停範圍內${when === 'd1' ? '明天' : '後天'}就會${name}的`
         : `${state.date} 榜上沒有${stackText ? `${stackText.trim()}、而且` : ''}近 ${when} 日${name}的股票，把天數放寬看看`)}
-    <section class="card">
-      <h2>這一頁在看什麼</h2>
+    <details class="card explain" data-fold="macd">
+      <summary><h2>這一頁在看什麼</h2></summary>
       <p class="note">DIF 是 12 日與 26 日 EMA 的差，DEA 是 DIF 的 9 日 EMA，柱狀圖是 DIF − DEA。
         柱由負轉正就是黃金交叉、由正轉負就是死亡交叉；柱剛好為 0 算在死亡交叉那一側。
         「近 N 日」與均線頁同一套算法：1 是今天剛交叉，3 是交叉後的第 3 天。</p>
@@ -2165,7 +2165,7 @@ async function renderMacd(view) {
         今天榜上四線全上的有 ${allUp} 檔。四條線裡只要有一條算不出來就不算數，條件疊起來命中數會掉得很快。</p>
         名次與 NEW／▲▼ 是成交值在${esc(scopeLabel())}裡的排名與對比前一交易日的變化。
         這是條件篩選與算術的結果，不是買賣訊號。</p>
-    </section>`;
+    </details>`;
 }
 
 // --------------------------------------------------------------------------
@@ -2365,8 +2365,8 @@ async function renderRsi(view) {
       forecast
         ? `${state.date} 榜上沒有一檔${stackText ? `${stackText.trim()}、` : ''}在漲跌停範圍內明天就會${name}的`
         : `${state.date} 榜上沒有${stackText ? `${stackText.trim()}、而且` : ''}近 ${when} 日${name}的股票，把天數放寬看看`)}
-    <section class="card">
-      <h2>這一頁在看什麼</h2>
+    <details class="card explain" data-fold="rsi">
+      <summary><h2>這一頁在看什麼</h2></summary>
       <p class="note">RSI 是近 14 日的平均漲幅 ÷（平均漲幅＋平均跌幅），用 Wilder 平滑，0～100。
         漲跌用<b>還原除權息</b>的百分比，除息當天的跳空不會被當成一根大跌；也因為用百分比，
         跟看盤軟體的數字會差一兩點。「近 N 日」與均線、MACD 頁同一套算法：1 是今天剛穿過。</p>
@@ -2381,7 +2381,7 @@ async function renderRsi(view) {
       <p class="note">連續資料少於 60 個交易日的不出數字——今天榜上有 ${board.length - withRsi.length} 檔是這種情況。
         名次與 NEW／▲▼ 是成交值在${esc(scopeLabel())}裡的排名與對比前一交易日的變化。
         這是條件篩選與算術的結果，不是買賣訊號。</p>
-    </section>`;
+    </details>`;
 }
 
 // --------------------------------------------------------------------------
@@ -2414,6 +2414,21 @@ const COMBO_CONDS = [
   { key: 'rsiv', label: 'RSI 值', opts: [['', '不限'], ['70', '≥ 70'], ['50', '50～70'], ['30', '30～50'], ['0', '≤ 30']] },
 ];
 const COMBO_KEY = 'stocktracker.combo';
+
+/**
+ * 手機上把四排以上的條件收成一顆「條件（已選 N）」鈕，點開是底部抽屜（lib/fold.js），
+ * 結果直接排在第一屏；電腦版原樣攤開。條件的 DOM、事件委派、存檔格式都不變。
+ * fold.js 沒載到（舊的快取外殼）就照舊攤開。
+ */
+function condDrawer(key, steps, hitCount, inner) {
+  if (!window.Fold) return inner;
+  return window.Fold.drawer(key, {
+    label: '條件',
+    count: steps.length,
+    sub: steps.length ? steps.map((s) => esc(s.label)).join(' · ') : '都不限',
+    done: `看結果（${hitCount} 檔）`,
+  }, inner);
+}
 
 /** 一條條件的判斷。回 true 代表這一檔通過；指標算不出來的一律不通過。 */
 function comboPass(stock, key, value, days) {
@@ -2523,7 +2538,8 @@ async function renderCombo(view) {
     }));
 
   view.innerHTML = `
-    <div class="conds">${COMBO_CONDS.map((c) => comboCond(c, picks, pool)).join('')}</div>
+    ${condDrawer('combo', steps, hit.length,
+    `<div class="conds">${COMBO_CONDS.map((c) => comboCond(c, picks, pool)).join('')}</div>`)}
     ${hasOpen ? '' : `<p class="hint">${state.date} 的資料沒有開盤價，「K 棒」那一排篩不到東西。</p>`}
     <section class="card">
       <h2>技術組合 <small>${esc(state.date)} 榜上前 ${TOP} 名 · 命中 ${hit.length} 檔</small></h2>
@@ -2532,16 +2548,19 @@ async function renderCombo(view) {
         ${steps.map((s) => `<li><span>${esc(s.label)}</span><b>${s.n}</b></li>`).join('')}
       </ol>` : `<p class="note">目前<b>一條條件都沒下</b>，所以這裡是榜上全部的 ${pool.length} 檔。
         每排預設「不限」，選幾排就是取它們的<b>交集</b>。</p>`}
-      <p class="note">pill 旁邊的小數字是「這一排改選它、其他排不動」會剩幾檔。
+      <details class="explain" data-fold="combo-tip" data-fold-first="0">
+        <summary>條件旁的小數字與「近 N 日」怎麼讀</summary>
+        <p class="note">pill 旁邊的小數字是「這一排改選它、其他排不動」會剩幾檔。
         「近 N 日」是穿均線、MACD 交叉、穿 RSI 三排共用的天數：1 是今天剛發生。
         「四線」「零軸」「RSI 值」看的是<b>現在</b>的位置，不看天數。</p>
+      </details>
     </section>
     ${exportBar()}
     ${listCard('命中的股票', `依名次排序 · 共 ${hit.length} 檔`,
       comboList(sorted, baseMap),
       `${state.date} 榜上沒有一檔同時符合這幾條。看上面的漏斗，掉到 0 的那一條就是最緊的。`)}
-    <section class="card">
-      <h2>這一頁在看什麼 <small>以及不能拿它講什麼</small></h2>
+    <details class="card explain" data-fold="combo">
+      <summary><h2>這一頁在看什麼 <small>以及不能拿它講什麼</small></h2></summary>
       <p class="note">每一排都是把爆量、均線、MACD、RSI 頁的同一個判斷借過來，算法與那幾頁一模一樣，
         細節請看各頁底下的說明。指標算不出來的（連續資料不夠）一律不通過，所以勾了 MACD 或 RSI 的條件會少掉一批新股。
         均線、MACD、RSI 只有成交值前 ${TOP} 名有資料，這一頁的池子也就是這 ${TOP} 檔——爆量頁看的是前 ${KEPT} 名，檔數會對不上。</p>
@@ -2552,7 +2571,7 @@ async function renderCombo(view) {
       <p class="note">條件記在瀏覽器裡，換日期不會被重設——把頂部的日期往回挪，就是對那一天跑同一組條件。
         名次與 NEW／▲▼ 是成交值在${esc(scopeLabel())}裡的排名與對比前一交易日的變化。
         這是條件篩選的結果，不是買賣訊號。</p>
-    </section>`;
+    </details>`;
 }
 
 // --------------------------------------------------------------------------
@@ -2839,8 +2858,8 @@ async function renderStructure(view, code) {
     ? structList(hits)
     : '<p class="hint">這個條件在這一天沒有命中任何一檔。</p>'}
     </section>
-    <section class="card">
-      <h2>這一頁在算什麼</h2>
+    <details class="card explain" data-fold="structure">
+      <summary><h2>這一頁在算什麼</h2></summary>
       <p class="note">前期高點＝<b>樞紐高點</b>：某一根的最高價比前後各 ${k} 根都高。
         <b>樞紐要等 ${k} 個交易日後才確認得了</b>——第 i 根是不是高點，要看完第 i+${k} 根才知道。
         這是這套算法的本質，不是延遲；今天畫得出來的最新樞紐，最近也是 ${k} 天前那一根。</p>
@@ -2855,7 +2874,7 @@ async function renderStructure(view, code) {
         與陳年的分開。</p>
       <p class="note">涵蓋 ${index.counts ? Object.values(index.counts).reduce((a, b) => a + b, 0) : '—'} 檔電子股
         （八個官方電子子產業，不看成交值排名）。這一頁只講狀態，不給買賣建議。</p>
-    </section>`;
+    </details>`;
 }
 
 /** 兩個 k 的結構狀態各一格（結構頁的個股畫面與個股頁的「結構」段共用） */
@@ -4835,8 +4854,8 @@ async function renderHolderList(view, index) {
     ${listCard('股東人數減少最多', `${spec.label} · 取前 ${HOLDER_TOP}`,
       holderList(shrinking.slice(0, HOLDER_TOP)),
       base ? '這個期間榜上沒有任何一檔的股東人數減少' : '沒有基準可比')}
-    <section class="card">
-      <h2>這一頁在講什麼 <small>以及不能拿它講什麼</small></h2>
+    <details class="card explain" data-fold="holders">
+      <summary><h2>這一頁在講什麼 <small>以及不能拿它講什麼</small></h2></summary>
       <p class="note">${HOLDER_CAVEAT}</p>
       <p class="note">「大戶加碼」與「股東人數減少」講的是同一件事的兩面：股數沒有變，
         持有的人變少，就是有人把零股賣給了大戶。兩張榜重疊的那幾檔，是這個期間籌碼收得
@@ -4852,7 +4871,7 @@ async function renderHolderList(view, index) {
         下一週就被蓋掉，所以歷史是本站自己累積與回補的：近一年逐週的那一段是從集保官網
         的個股查詢頁一檔一檔補來的（因此只涵蓋補抓當時榜上那一批），再往前的那幾份來自
         網頁典藏館、一年只有兩三份。資料日之間的間隔不等寬就是這麼來的。</p>
-    </section>`;
+    </details>`;
 }
 
 /**
@@ -5045,13 +5064,13 @@ async function renderHolderStock(view, index, code) {
       <p class="note">股數不變的前提下，人數變少就是籌碼在集中、人數變多就是在分散。
         除權息、增資與股票分割會讓人數階梯式跳動，那不是籌碼流動。</p>
     </section>
-    <section class="card">
-      <h2>要注意的地方</h2>
+    <details class="card explain" data-fold="holders-stock">
+      <summary><h2>要注意的地方</h2></summary>
       <p class="note">${HOLDER_CAVEAT}</p>
       <p class="note">橫軸是集保的資料日、不是交易日，而且<b>點距不等寬</b> ——
         近一年逐週的那一段是一週一點，再往前只剩網頁典藏館那幾份、一年兩三點。
         中間那幾條很長很直的線是因為那段期間沒有資料，不是那段期間沒有變化。</p>
-    </section>
+    </details>
     <p class="hint"><a class="linky" href="#/holders">← 回大戶清單</a>
       <a class="linky" href="#/stock/${esc(code)}">看這一檔的排名與 K 線</a></p>`;
 
@@ -5415,8 +5434,8 @@ async function renderInsti(view) {
     ${listCard('土洋對作 · 外資賣投信買', `兩邊各自都達 ${min} 億以上 · 依較小的那一邊排序 · 取前 ${INSTI_TOP}`,
       instiList(foSell.slice(0, INSTI_TOP), ranked),
       `${state.date} 沒有任何一檔是外資賣超、投信買超各 ${min} 億以上`)}
-    <section class="card">
-      <h2>這一頁在講什麼 <small>以及不能拿它講什麼</small></h2>
+    <details class="card explain" data-fold="insti">
+      <summary><h2>這一頁在講什麼 <small>以及不能拿它講什麼</small></h2></summary>
       <p class="note">${INSTI_CAVEAT}</p>
       <p class="note">外資與投信的錢性質不同，「同買」才是這一頁的重點：外資動的是全球資金的
         配置，一天幾百億而且常常是被動的（ETF 調整成分、指數換股、避險部位）；投信動的是
@@ -5433,7 +5452,7 @@ async function renderInsti(view) {
       <p class="note">資料來自證交所「三大法人買賣超日報」與櫃買中心「三大法人買賣超彙總表」，
         涵蓋普通股、特別股與 ETF／ETN，已排除權證與牛熊證。表頭的全市場合計來自兩邊的
         「三大法人買賣金額彙總表」。</p>
-    </section>`;
+    </details>`;
 }
 
 // --------------------------------------------------------------------------
@@ -5896,8 +5915,8 @@ async function renderInstiRank(view) {
       `賣超、${win === 'd' ? '當天卻收紅' : '期間卻上漲'} · ${sortText} · 取前 ${RANK_TOP}`,
       instiRankList(shown(sellsAgainst).slice(0, RANK_TOP), ranked, leg, win),
       `${state.date} 沒有任何一檔${name}${winName}賣超而股價${win === 'd' ? '收紅' : '上漲'}`)}
-    <section class="card">
-      <h2>這一頁在講什麼 <small>以及不能拿它講什麼</small></h2>
+    <details class="card explain" data-fold="instirank">
+      <summary><h2>這一頁在講什麼 <small>以及不能拿它講什麼</small></h2></summary>
       <p class="note">法人頁問的是「外資與投信有沒有站在同一邊」，這一頁問的是<b>單邊的大小</b>：
         ${esc(name)}買最多、賣最多的是哪幾檔。上面兩排 pill 是兩個各自獨立的軸 ——
         第一排選<b>看哪一邊</b>（「三大法人」是三邊相加，市場上引用的那個口徑），
@@ -5952,7 +5971,7 @@ async function renderInstiRank(view) {
         這張榜排除掉的只是最無聊的那個解釋（因為在漲所以有人追），<b>不是替你做判斷</b>。
         要看一筆買盤有沒有持續性，去「連買」頁；要看外資與投信有沒有同時站在同一邊，
         去「法人」頁。</p>
-    </section>`;
+    </details>`;
 }
 
 // --------------------------------------------------------------------------
@@ -6184,8 +6203,8 @@ async function renderInstiRun(view) {
     ${listCard('外資連續賣超', `連 ${n} 天以上 · ${floorText} · 依天數排序 · 取前 ${RUN_TOP}`,
       runList(sells.slice(0, RUN_TOP), ranked),
       `${state.date} 沒有任何一檔外資連續賣超 ${n} 天以上${floor ? `、且累計達 ${floor} 億` : ''}`)}
-    <section class="card">
-      <h2>這一頁在講什麼 <small>以及不能拿它講什麼</small></h2>
+    <details class="card explain" data-fold="instirun">
+      <summary><h2>這一頁在講什麼 <small>以及不能拿它講什麼</small></h2></summary>
       <p class="note">法人頁看的是一天，這一頁看的是<b>同一個方向撐了幾天</b>。單日的買超很容易是
         別的東西 —— ETF 調整成分、指數換股、避險部位、除息前後的調節，一天就結束。
         一筆被動的調整不會連著十天做同一件事，但一個真的在建倉（或減碼）的決定會。
@@ -6202,7 +6221,7 @@ async function renderInstiRun(view) {
       <p class="note">「外資」含外資自營商，與市場上引用的口徑一致。連續天數只算外資 ——
         投信與自營商的每日資料同樣在法人頁上，但這一頁要回答的是「外資有沒有一路買下去」，
         三邊都排出來只會讓人一次看三張榜、一張也讀不完。</p>
-    </section>`;
+    </details>`;
 }
 
 // --------------------------------------------------------------------------
@@ -6401,11 +6420,11 @@ async function renderRadar(view) {
   }
   const days = index.days || [];
   const picks = state.radar;
-  const controls = `<div class="conds">${RADAR_CONDS
+  const conds = `<div class="conds">${RADAR_CONDS
     .map((c) => condRow(c, picks[c.key])).join('')}</div>`;
 
   if (!days.some((d) => d.d === state.date)) {
-    view.innerHTML = `${controls}
+    view.innerHTML = `${conds}
       <p class="hint">${state.date} 還沒有法人資料。<br>
       目前有 ${days.length} 個交易日：${esc(index.first)} ~ ${esc(index.latest)}。<br>
       這一頁吃頂部的日期選單，把日期挪到那一段裡面就會跑。</p>`;
@@ -6425,6 +6444,7 @@ async function renderRadar(view) {
   const markets = state.scope === 'all' ? ['twse', 'tpex'] : [state.scope];
   const rows = radarRows(daily, chg, base, runs, sums, markets);
   const { steps, hit } = radarFunnel(rows, picks);
+  const controls = condDrawer('radar', steps, hit.length, conds);
 
   const missing = [
     !chg && '當日漲跌（逆勢）', !base && '平常的量（力道）',
@@ -6449,18 +6469,21 @@ async function renderRadar(view) {
       ${steps.length ? `<ol class="funnel">
         <li><span>全部</span><b>${rows.length}</b></li>
         ${steps.map((s) => `<li><span>${esc(s.label)}</span><b>${s.n}</b></li>`).join('')}
-      </ol>
-      <p class="note">上面是<b>漏斗</b>：條件由上而下逐條套用，每一格是套完之後還剩幾檔。
-        一檔都不剩的時候，砍最兇的是哪一條一眼就看得出來 —— 多條件篩選最惱人的情況
-        就是「什麼都沒有」而畫面不告訴你為什麼。</p>`
+      </ol>`
       : `<p class="note">目前<b>一條條件都沒下</b>，所以這裡是這一天全部的 ${rows.length} 檔。
-        上面八組各自預設「不限」，選幾組就是取它們的<b>交集</b>。</p>`}
-      <p class="note">「外資／投信／自營」看的是<b>當日</b>的方向，門檻那一排是它們共用的金額下限
+        八組條件各自預設「不限」，選幾組就是取它們的<b>交集</b>。</p>`}
+      <details class="explain" data-fold="radar-tip" data-fold-first="0">
+        <summary>漏斗與條件怎麼讀</summary>
+        ${steps.length ? `<p class="note">上面是<b>漏斗</b>：條件由上而下逐條套用，每一格是套完之後還剩幾檔。
+        一檔都不剩的時候，砍最兇的是哪一條一眼就看得出來 —— 多條件篩選最惱人的情況
+        就是「什麼都沒有」而畫面不告訴你為什麼。</p>` : ''}
+        <p class="note">「外資／投信／自營」看的是<b>當日</b>的方向，門檻那一排是它們共用的金額下限
         （買超 ≥ 門檻、賣超 ≤ −門檻）。所以「土洋同買」＝外資買超＋投信買超、
         「土洋對作」＝外資買超＋投信賣超，不必另外給名字。</p>
-      <p class="note"><b>逆勢、力道、連續、近 20 日這四條只看外資。</b>連續榜本來就只算外資，
+        <p class="note"><b>逆勢、力道、連續、近 20 日這四條只看外資。</b>連續榜本來就只算外資，
         而力道與累計三邊都有 —— 三邊各給一組條件會讓這一頁變成 14 排 pill，
         而外資是這三個維度上最常被問的那一邊。</p>
+      </details>
       ${missing.length ? `<p class="note">${esc(state.date)} 少了這幾份衍生檔：
         ${esc(missing.join('、'))}。對應的條件會篩不到任何東西 —— 那是誠實的空集合，
         不是壞掉（資料起點附近算不出來的那幾天就會這樣）。</p>` : ''}
@@ -6471,8 +6494,8 @@ async function renderRadar(view) {
       radarList(sorted.slice(0, RADAR_TOP), ranked),
       `${state.date} 沒有任何一檔同時符合這幾條。把上面的漏斗由下往上看，
        最後一格掉到 0 的那一條就是最嚴的那一條。`)}
-    <section class="card">
-      <h2>這一頁在講什麼 <small>以及不能拿它講什麼</small></h2>
+    <details class="card explain" data-fold="radar">
+      <summary><h2>這一頁在講什麼 <small>以及不能拿它講什麼</small></h2></summary>
       <p class="note">前面幾頁各自是一張排行榜：買超頁問「誰買最多」、連買頁問「誰買最久」、
         法人頁問「外資與投信同不同邊」。每一張都只排一個維度，而真正想問的往往是<b>交集</b>。
         這一頁因此不是排行榜而是<b>篩選器</b> —— 它輸出的是一個集合，不是一個名次
@@ -6484,7 +6507,7 @@ async function renderRadar(view) {
       <p class="note">條件全部是<b>事後的籌碼紀錄</b>：這些帳戶昨天收盤前做了什麼。它沒有說
         為什麼，也沒有說明天會怎樣 —— 外資的買超裡混著避險、借券還券與指數調整，
         投信在季底與年底有作帳的動機。<b>命中不是買進訊號，這一頁也不提供訊號。</b></p>
-    </section>`;
+    </details>`;
 }
 
 // --------------------------------------------------------------------------
@@ -8273,8 +8296,8 @@ function marginGuideCard(x) {
         <span class="mg-when">${r.when}</span></th>
       <td>${r.means}</td><td>${r.act}</td></tr>`).join('');
   const red = mgLine('紅線', MLINE.spread);
-  return `<section class="card">
-    <h2>怎麼用這張圖 <small>大盤風險的背景燈號</small></h2>
+  return `<details class="card explain" data-fold="market-guide">
+    <summary><h2>怎麼用這張圖 <small>大盤風險的背景燈號</small></h2></summary>
     <div class="lede">每天看三件事：
       <ol class="mg-steps">
         <li>${red}在不在${mgLine('虛線', MLINE.hot)}上</li>
@@ -8294,7 +8317,7 @@ function marginGuideCard(x) {
       </ul>
     </div>
     <p class="note">比較期間換成 10、15 日結果差不多，5 日太吵、40 日以上太慢。</p>
-  </section>`;
+  </details>`;
 }
 
 const corrText = (v) => (v === null ? '—' : `${v > 0 ? '+' : ''}${v.toFixed(2)}`);
@@ -8782,8 +8805,8 @@ async function renderQuoteList(view, index) {
         停在各自標的日期。序列還留著，點進去看得到當時的走勢，但它們不列入上面的漲跌
         統計 —— 停更的數字混進「今天在漲的有幾項」就沒有意義了。</p>
     </section>` : ''}
-    <section class="card">
-      <h2>資料來源 <small>都是可公開瀏覽的頁面</small></h2>
+    <details class="card explain" data-fold="quote-source">
+      <summary><h2>資料來源 <small>都是可公開瀏覽的頁面</small></h2></summary>
       ${index.cats.map((c) => `<div class="row row--quote">
         <div class="ident">
           <span class="name">${esc(c.name)}</span>
@@ -8796,7 +8819,7 @@ async function renderQuoteList(view, index) {
         金屬、能源與指數取自 Yahoo Finance 的日線。免費頁只顯示最新一筆，
         所以歷史是本站自己每天累積的，起點就是開始追蹤的那一天。
         目錄更新於 ${esc((index.updated || '').slice(0, 16).replace('T', ' '))}。</p>
-    </section>`;
+    </details>`;
 }
 
 /**

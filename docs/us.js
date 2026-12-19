@@ -588,8 +588,8 @@ function pairBench(data) {
 }
 
 function pairNotes(data, groups) {
-  return `<div class="pair-note">
-    <h2>怎麼讀</h2>
+  return `<details class="pair-note explain" data-fold="us-pair-how">
+    <summary><h2>怎麼讀</h2></summary>
     <ul>
       <li><b>收盤</b>是股價不是百分比——美股是美元、台股是台幣，兩邊不能互相比較。
         右邊幾欄才是漲跌幅 %。</li>
@@ -609,9 +609,9 @@ function pairNotes(data, groups) {
         同一把尺。${groups.length} 個族群依台股的漲跌排序，
         <b>點族群那一列可以收起來</b>。</li>
     </ul>
-  </div>
-  <div class="pair-note">
-    <h2>這一個軸怎麼算的</h2>
+  </details>
+  <details class="pair-note explain" data-fold="us-pair-method">
+    <summary><h2>這一個軸怎麼算的</h2></summary>
     <p><b>兩邊差一場，那是刻意的。</b>美股收在台股開盤之前，所以這裡的「昨夜」是
       ${esc(data.pairAsof || data.asof)} 那一場美股，「今天」是台股 ${esc(data.twAsof)}——
       台股那一天反映的就是那一夜。週、月、季照樣錯開一場往回數同樣的天數。
@@ -626,7 +626,7 @@ function pairNotes(data, groups) {
       代表性的幾檔。要看整族的資金流向，去排行榜的
       <a class="accent" href="index.html#/sector">族群</a>分頁。漲跌幅沒有還原除權息，
       台股多在 7–8 月配息，跨過那一段的區間會被低估。</p>
-  </div>`;
+  </details>`;
 }
 
 function pairView(data, items) {
@@ -877,8 +877,8 @@ function lede(data, items) {
 }
 
 function methodNote(data) {
-  return `<section class="card">
-    <h2>怎麼算的 <small>看數字之前先讀這一段</small></h2>
+  return `<details class="card explain" data-fold="us-method">
+    <summary><h2>怎麼算的 <small>看數字之前先讀這一段</small></h2></summary>
     <p class="note">
       <b>對齊方式</b>：美股 D 日的日報酬，對上台股「D 之後第一個交易日」的日報酬。
       美股收盤在台股開盤之前，因果方向只有這一個；擺在同一個日曆日是錯的。<br>
@@ -918,7 +918,7 @@ function methodNote(data) {
       台股那一邊要吃它寫的交易日軸與 K 線）。這一份算於
       ${esc(data.updated.slice(0, 16).replace('T', ' '))}。
     </p>
-  </section>`;
+  </details>`;
 }
 
 function render() {

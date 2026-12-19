@@ -75,8 +75,9 @@ function wallCard(D) {
       { data: w.cwSeries, cls: 'fut-line--up', label: '買權關卡' },
       { data: w.pwSeries, cls: 'fut-line--down', label: '賣權關卡' },
     ], { label: '加權指數與選擇權關卡', height: 160 })}
-    <p class="note">買權未平倉最大的那個履約價常被說成「壓力」、賣權的是「支撐」：賣方（多半是法人、造市商）押的是指數不會過去。
-      只看月契約——週選的未平倉小、天天換。</p>
+    <details class="explain" data-fold="futures-wall"><summary>怎麼讀</summary>
+      <p class="note">買權未平倉最大的那個履約價常被說成「壓力」、賣權的是「支撐」：賣方（多半是法人、造市商）押的是指數不會過去。
+      只看月契約——週選的未平倉小、天天換。</p></details>
     ${verdict(w)}
   </section>`;
 }
@@ -95,7 +96,8 @@ function netCard(D) {
       <span>近 20 日變化落在近一年最快的 ${D.rules.fast}%。回測（2019 起）這種日子之後 5 天大盤平均約 0%，其他日子 +0.6%——短線別追高。
       放進策略當多空開關則比 120 日線差，所以只是提醒。</span></p>` : ''}
     ${lineChart([{ data: n.series, cls: 'fut-line--main', label: '外資淨部位' }], { zero: true, label: '外資淨部位', unit: ' 口' })}
-    <p class="note">外資長年淨空，有一大塊是幫手上的現股避險，所以水位本身不代表看空；要看的是<b>變化</b>：空單在短時間內加很多才是訊號。</p>
+    <details class="explain" data-fold="futures-net"><summary>怎麼讀</summary>
+      <p class="note">外資長年淨空，有一大塊是幫手上的現股避險，所以水位本身不代表看空；要看的是<b>變化</b>：空單在短時間內加很多才是訊號。</p></details>
     ${verdict(n)}
   </section>`;
 }
@@ -113,8 +115,9 @@ function foptCard(D) {
     ${x.bear ? `<p class="rule-level rule-level--warn"><b>外資選擇權偏空到近一年最低的 20%</b>
       <span>回測：這種日子之後 5 天大盤平均 −0.2%、不到一半的日子上漲，其他日子 +0.7%。短線小心。</span></p>` : ''}
     ${lineChart([{ data: x.series, cls: 'fut-line--main', label: '外資選擇權多空淨額', digits: 1 }], { zero: true, label: '外資選擇權多空淨額', unit: ' 億' })}
-    <p class="note">買買權、賣賣權都是看多，所以「買權淨金額 − 賣權淨金額」越大越偏多。用金額不用口數：價外的選擇權很便宜，
-      一口深價外跟一口價平的份量差很多。</p>
+    <details class="explain" data-fold="futures-fopt"><summary>怎麼讀</summary>
+      <p class="note">買買權、賣賣權都是看多，所以「買權淨金額 − 賣權淨金額」越大越偏多。用金額不用口數：價外的選擇權很便宜，
+      一口深價外跟一口價平的份量差很多。</p></details>
     ${verdict(x)}
   </section>`;
 }
@@ -129,8 +132,9 @@ function pnlCard(D) {
       ${stat(signed(p.now, 1), `估算未實現損益（億）· ${rankText(p.rank)}`, dir(p.now))}
     </div>
     ${lineChart([{ data: p.series, cls: 'fut-line--main', label: '估算損益', digits: 1 }], { zero: true, label: '外資期貨估算損益', unit: ' 億' })}
-    <p class="note">算法跟持股的平均成本一樣：淨部位同方向加碼時用當天結算價加權平均、減碼時成本不變、翻空翻多時重設。
-      <b>這是估算</b>：不知道真正的成交價，也分不出哪些是避險。空單成本在指數之下＝外資空單在賠，常被說成「回補壓力」。</p>
+    <details class="explain" data-fold="futures-pnl"><summary>怎麼讀</summary>
+      <p class="note">算法跟持股的平均成本一樣：淨部位同方向加碼時用當天結算價加權平均、減碼時成本不變、翻空翻多時重設。
+      <b>這是估算</b>：不知道真正的成交價，也分不出哪些是避險。空單成本在指數之下＝外資空單在賠，常被說成「回補壓力」。</p></details>
     ${verdict(p)}
   </section>`;
 }
@@ -147,8 +151,9 @@ function retailCard(D) {
     ${x.hot ? `<p class="rule-level rule-level--warn"><b>散戶偏多到近一年的前 ${D.rules.hot}%</b>
       <span>回測：這種日子之後 5 天，大盤比散戶最偏空的時候平均少 0.5～1.0 個百分點，2020～2026 每一年都是。短線小心。</span></p>` : ''}
     ${lineChart([{ data: x.series, cls: 'fut-line--main', label: '散戶多空比', digits: 1 }], { zero: true, label: '散戶多空比', unit: '%' })}
-    <p class="note">小台的參與者扣掉三大法人，剩下的幾乎是散戶：−（小台三大法人淨口數）÷ 小台全部未平倉。
-      市場上常當反向指標用——散戶越偏多越要小心。</p>
+    <details class="explain" data-fold="futures-retail"><summary>怎麼讀</summary>
+      <p class="note">小台的參與者扣掉三大法人，剩下的幾乎是散戶：−（小台三大法人淨口數）÷ 小台全部未平倉。
+      市場上常當反向指標用——散戶越偏多越要小心。</p></details>
     ${verdict(x)}
   </section>`;
 }
@@ -163,8 +168,9 @@ function largeCard(D) {
       ${stat(signed(x.chg5, 1), '近 5 日變化（百分點）', dir(x.chg5))}
     </div>
     ${lineChart([{ data: x.series, cls: 'fut-line--main', label: '特定法人淨部位', digits: 1 }], { zero: true, label: '大額交易人淨部位', unit: '%' })}
-    <p class="note">期交所每天公布臺股期貨（大台＋小台÷4＋微台÷20）部位最大的前十名交易人，其中屬於「特定法人」的另外列。
-      比三大法人更集中：就是那幾家最大的。</p>
+    <details class="explain" data-fold="futures-large"><summary>怎麼讀</summary>
+      <p class="note">期交所每天公布臺股期貨（大台＋小台÷4＋微台÷20）部位最大的前十名交易人，其中屬於「特定法人」的另外列。
+      比三大法人更集中：就是那幾家最大的。</p></details>
     ${verdict(x)}
   </section>`;
 }
@@ -179,7 +185,8 @@ function pcCard(D) {
       ${stat(signed(x.chg5, 1), '近 5 日變化（百分點）', dir(x.chg5))}
     </div>
     ${lineChart([{ data: x.series, cls: 'fut-line--main', label: 'P/C 未平倉比', digits: 1 }], { label: 'P/C 比', unit: '%' })}
-    <p class="note">賣權多＝避險多或看空的人多。市場上兩種讀法都有（「避險多所以底部近」與「看空的人多」），所以要看回測。</p>
+    <details class="explain" data-fold="futures-pc"><summary>怎麼讀</summary>
+      <p class="note">賣權多＝避險多或看空的人多。市場上兩種讀法都有（「避險多所以底部近」與「看空的人多」），所以要看回測。</p></details>
     ${verdict(x)}
   </section>`;
 }
@@ -194,8 +201,9 @@ function basisCard(D) {
       ${stat(rankText(x.rank) || '—', '在近一年的位置')}
     </div>
     ${lineChart([{ data: x.series, cls: 'fut-line--main', label: '基差' }], { zero: true, label: '基差', unit: ' 點' })}
-    <p class="note">期貨比現貨貴是正價差。7～8 月除息旺季，期貨價格要扣掉到期前的股息，會被壓成逆價差——那不是看空。
-      期貨 13:45 收、現貨 13:30 收，差的那 15 分鐘也會算進來。</p>
+    <details class="explain" data-fold="futures-basis"><summary>怎麼讀</summary>
+      <p class="note">期貨比現貨貴是正價差。7～8 月除息旺季，期貨價格要扣掉到期前的股息，會被壓成逆價差——那不是看空。
+      期貨 13:45 收、現貨 13:30 收，差的那 15 分鐘也會算進來。</p></details>
     ${verdict(x)}
   </section>`;
 }

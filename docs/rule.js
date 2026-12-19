@@ -428,13 +428,13 @@ function rulesCard() {
   return `<section class="card">
     <h2>六大鐵律與操作矩陣</h2>
     <ol class="rule-rules">${rules}</ol>
-    <details class="rule-more">
+    <details class="rule-more" data-fold="rule-matrix" data-fold-first="0">
       <summary>操作矩陣：四個門派各看哪一條線</summary>
       ${matrix}
       <p class="note">操作越長線，勝率越高。<b>極短線／當沖：絕對不要碰</b> —— 只有極少數超級高手會贏，
         這是資金消耗率最高的戰場，所以這一頁的門派裡沒有它。</p>
     </details>
-    <details class="rule-more">
+    <details class="rule-more" data-fold="rule-funnel" data-fold-first="0">
       <summary>決策漏斗：訊號的優先順序</summary>
       <ol class="rule-rules">
         <li><b>1｜籌碼面</b><span>資金的真實足跡，位階最高：法人連買賣超、爆量與量縮、期貨空單、鉅額交易。</span></li>

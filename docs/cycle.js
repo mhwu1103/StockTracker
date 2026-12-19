@@ -113,6 +113,18 @@ const pct = (v, digits = 0) => {
 };
 const dir = (v) => (v > 0 ? 'up' : v < 0 ? 'down' : 'flat');
 
+/** 目前選到的那一顆的字，給抽屜鈕上的摘要用 */
+const labelOf = (options, current) => (options.find((o) => o.value === current) || {}).label || '';
+
+/**
+ * 手機上把幾排藥丸收成一顆鈕，點開是底部抽屜（lib/fold.js）；電腦版原樣攤開。
+ * 藥丸還是 #view 底下原本的按鈕，bind() 的委派照舊接得到。fold.js 沒載到就照舊攤開。
+ */
+function drawer(key, label, sub, done, inner) {
+  if (!window.Fold) return inner;
+  return window.Fold.drawer(key, { label, sub: esc(sub), done }, inner);
+}
+
 function pills(name, options, current) {
   return `<div class="pills">${options
     .map((o) => `<button class="pill ${o.value === current ? 'active' : ''}" data-${name}="${o.value}">${esc(o.label)}</button>`)
@@ -265,21 +277,25 @@ function seasonCard(d) {
     </p>` : '';
   return `<section class="card">
     <h2>旺季與淡季 <small>月營收的季節，${esc(d.revMonth)} 為止</small></h2>
-    <div class="controls cyc-controls">
+    ${drawer('cycle-season', '分類與排序',
+    [labelOf(GRPS, state.sgrp), labelOf(SMODES, state.smode), labelOf(SSORTS, state.ssort)].join(' · '), '看結果',
+    `<div class="controls cyc-controls">
       ${pills('sgrp', GRPS, state.sgrp)}
       ${pills('smode', SMODES, state.smode)}
       ${pills('ssort', SSORTS, state.ssort)}
-    </div>
+    </div>`)}
     <div class="ssn-axis"><span class="ssn-name"></span><span class="ssn-cells ssn-cells--head">${head}</span></div>
     ${shown.map((r) => seasonRowHtml(r, mode)).join('')}
     ${rows.length > shown.length ? `<button class="cyc-morebtn" data-sall="1">列出全部 ${rows.length} 個</button>` : ''}
     ${verdict}
     <p class="note"><span class="ssn-key is-hi"></span>旺季 <span class="ssn-key is-lo"></span>淡季
-      <span class="ssn-key is-up"></span>略高 <span class="ssn-key is-down"></span>略低，框起來的是本月。
-      季節因子＝月營收 ÷ 以那個月為中心的 12 個月平均，各年取中位數；≥ +${R.hi}% 而且 ${R.cons}% 以上的年份都偏高才算旺季，
+      <span class="ssn-key is-up"></span>略高 <span class="ssn-key is-down"></span>略低，框起來的是本月。點一列看 12 個月的數字。</p>
+    <details class="explain" data-fold="cycle-season">
+      <summary>季節因子怎麼算</summary>
+      <p class="note">季節因子＝月營收 ÷ 以那個月為中心的 12 個月平均，各年取中位數；≥ +${R.hi}% 而且 ${R.cons}% 以上的年份都偏高才算旺季，
       淡季反過來。${mode === 'raw' ? '2 月幾乎每一族都是淡季（農曆年工作天少），切「扣掉全市場」看各族自己的季節。'
-        : `扣掉的是全市場同一個月的季節因子（2 月 ${pct(S.market[1], 0)}、12 月 ${pct(S.market[11], 0)}）。`}
-      點一列看 12 個月的數字。</p>
+        : `扣掉的是全市場同一個月的季節因子（2 月 ${pct(S.market[1], 0)}、12 月 ${pct(S.market[11], 0)}）。`}</p>
+    </details>
   </section>`;
 }
 
@@ -453,18 +469,24 @@ function listCard(d, list) {
   ].join('');
   return `<section class="card" id="list">
     <h2>循環股 <small>${rows.length} 檔，點一列展開</small></h2>
-    <div class="controls cyc-controls">
+    ${drawer('cycle-list', '篩選與排序',
+    [labelOf(VERS, state.ver).replace(/：.*/, ''), labelOf(SIZES, state.size), labelOf(SORTS, state.sort), labelOf(BMS, state.bm)].join(' · '),
+    `看結果（${rows.length} 檔）`,
+    `<div class="controls cyc-controls">
       ${pills('ver', VERS, state.ver)}
       ${pills('size', SIZES, state.size)}
       ${pills('sort', SORTS, state.sort)}
       ${pills('bm', BMS, state.bm)}
-      ${chips ? `<div class="pills">${chips}</div>` : ''}
-    </div>
+    </div>`)}
+    ${chips ? `<div class="controls cyc-controls"><div class="pills">${chips}</div></div>` : ''}
     ${shown.length ? shown.map((s) => stockRow(s, d)).join('') : '<p class="hint">這個條件下沒有股票。</p>'}
     ${rows.length > shown.length ? `<button class="cyc-morebtn" data-more="list">再列 ${Math.min(PAGE, rows.length - shown.length)} 檔（還有 ${rows.length - shown.length}）</button>` : ''}
-    <p class="note">右邊的數字是近 3 個月營收年增，下面一行是近 12 個月營收距它自己的高峰；迷你線是近 12 個月營收的走勢。
+    <details class="explain" data-fold="cycle-list">
+      <summary>欄位與「宜 X 月」怎麼讀</summary>
+      <p class="note">右邊的數字是近 3 個月營收年增，下面一行是近 12 個月營收距它自己的高峰；迷你線是近 12 個月營收的走勢。
       「嚴格」要前後兩半各自 beta ≥ ${d.rules.beta}、相關 ≥ ${d.rules.corr}，而且近 12 個月營收曾經回落 ${Math.abs(d.rules.drawdown)}% 以上。</p>
-    ${bmNote(d)}
+      ${bmNote(d)}
+    </details>
   </section>`;
 }
 

@@ -207,10 +207,11 @@ function flashView() {
     <h2>${ym(B.m)}營收 <small>${rows.length} 家</small></h2>
     <div class="controls">${pills('filter', FILTERS, state.filter)}</div>
     <div class="controls">${pills('sort', SORTS, state.sort)}</div>
-    <p class="note">右邊大字是年增率；下面是${B.known ? '公布後' : `申報期限 ${md(B.deadline)} 起`}到 ${md(B.end)} 收盤的股價漲跌（還原除權息）${state.month ? '——過去的月份算到下一次營收申報期限為止，數字固定不再變' : ''}。
+    <details class="explain" data-fold="rev-month"><summary>欄位與標籤怎麼讀</summary>
+      <p class="note">右邊大字是年增率；下面是${B.known ? '公布後' : `申報期限 ${md(B.deadline)} 起`}到 ${md(B.end)} 收盤的股價漲跌（還原除權息）${state.month ? '——過去的月份算到下一次營收申報期限為止，數字固定不再變' : ''}。
       「低基期」是去年同月營收不到它前 12 個月平均的 ${Math.round((R.lowBase || 0.3) * 100)}%、或不到 1,000 萬，依年增排時放在最後。
       「12 個月新高」比前 ${R.hiPrev} 個月都高；「2019 起新高」比 ${esc(R.since)} 以來每個月都高（前面至少 ${R.allMin} 個月）。
-      ${B.known < B.count ? `${B.count - B.known} 家在本站開始記公布日之前就已公布，從申報期限（${md(B.deadline)}）算起。` : ''}</p>
+      ${B.known < B.count ? `${B.count - B.known} 家在本站開始記公布日之前就已公布，從申報期限（${md(B.deadline)}）算起。` : ''}</p></details>
     ${more(rows, (r) => revRow(r, B), '沒有符合的公司。')}
   </section>
   ${lumpy.length ? `<section class="card">
@@ -387,20 +388,22 @@ function eventsView() {
       <div class="stat"><b class="${dir(medBad)}">${pct(medBad, 1)}</b><span>壞的 ${done(bad).length} 則滿 ${R.hold} 天 · 中位數</span></div>
     </div>
     ${q ? '' : `<div class="controls">${pills('evf', EV_FILTERS, state.evf)}</div>`}
-    <p class="note">「好財報＋開高」：單季歸屬母公司淨利比去年同季多 ${R.grow}% 以上（或轉盈），公布後第一個開盤漲 ${R.react}% 以上；
+    <details class="explain" data-fold="rev-fin"><summary>訊號定義與回測</summary>
+      <p class="note">「好財報＋開高」：單季歸屬母公司淨利比去年同季多 ${R.grow}% 以上（或轉盈），公布後第一個開盤漲 ${R.react}% 以上；
       「壞財報＋開低」反過來（年減 ${R.grow}% 以上或轉虧、開低 ${R.react}% 以上）。右邊大字是那個開盤進場、抱到第 ${R.hold} 個交易日
       （還沒滿就是到最新收盤）的漲跌，還原除權息。
       回測（2023～2026，跟同一天、近 60 日漲幅相近的股票比）：好的 ${R.hold} 日多 +3.1%（中位數 +2.4%、60% 贏），
-      壞的少 2.5%（只有 40% 贏），每一年都同方向。沒扣交易成本。</p>
+      壞的少 2.5%（只有 40% 贏），每一年都同方向。沒扣交易成本。</p></details>
     ${more(rows, finRow, q ? '找不到這檔的財報。'
     : state.evf === 'live' ? `現在沒有進行中的訊號——兩季財報之間（5/15、8/14、11/14、3/31 是申報期限）。
         上一季的結果看「好財報＋開高」「壞財報＋開低」。` : '沒有符合的財報。')}
   </section>
   <section class="card">
     <h2>法說會 <small>${conf.length} 場${conf.length ? ` · ${md(conf[0].d)}～${md(conf[conf.length - 1].d)}` : ''}</small></h2>
-    <p class="note">右邊是<b>會前</b>：重大訊息公告要開法說會的隔天開盤，到召開日收盤（還沒開就是到最新收盤）。回測 2021-10 起
+    <details class="explain" data-fold="rev-conf"><summary>「會前」怎麼算與回測</summary>
+      <p class="note">右邊是<b>會前</b>：重大訊息公告要開法說會的隔天開盤，到召開日收盤（還沒開就是到最新收盤）。回測 2021-10 起
       1 萬多場，平均 8 個交易日、比近 60 日漲幅相近的股票多 1.5%（中位數 0.8%、58% 贏），五年都是正的，
-      但扣掉來回成本（約 0.6%）剩不多。會後才買沒有效果。只在法說會一覽表上、沒發重大訊息的，沒有會前數字。</p>
+      但扣掉來回成本（約 0.6%）剩不多。會後才買沒有效果。只在法說會一覽表上、沒發重大訊息的，沒有會前數字。</p></details>
     ${[...byDay].map(([d, xs]) => `<h3 class="ev-day${d < today ? ' ev-day--past' : ''}">${md(d)}（${weekday(d)}）${d === today ? ' · 今天' : ''}
       <small>${xs.length} 場</small></h3>${xs.map(confRow).join('')}`).join('') || '<p class="hint">這段期間沒有法說會。</p>'}
   </section>
