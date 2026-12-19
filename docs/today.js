@@ -567,8 +567,9 @@
         <span>資料日 <b>${md(latest)}</b> 收盤${up ? ` · 更新 ${esc(updated)}` : ''}${
           stale >= STALE_DAYS ? ` · <b class="rule-bad">已 ${stale} 天沒有更新</b>` : ''}${
           state.date !== latest ? ` · <b class="rule-bad">本頁固定看最新一天，不跟頁首選的 ${md(state.date)}</b>` : ''}</span>
-        <span class="today-home" title="沒帶網址進站時先到哪一頁">首頁
+        <span class="today-home" title="直接打開網站（網址沒帶 #/…）時先到哪一頁；不會切換現在這一頁">開站先到
           ${HOME_OPTS.map((o) => `<button type="button" class="pill ${o.value === home ? 'active' : ''}" data-home="${o.value}">${o.label}</button>`).join('')}
+          <span class="today-home__msg" role="status"></span>
         </span>
       </div>
       ${card('state', '大盤狀態', '', '')}
@@ -589,6 +590,16 @@
       } catch (err) {
         /* 記不住就算了，下次沒帶 hash 進站還是到「今天」 */
       }
+      // 這排是設定、不是分頁：按了畫面不會換，所以要明講設好了什麼，並給一條現在就過去的路。
+      // render() 重畫後舊的節點會被換掉，所以等它重畫完再寫進新的那一個
+      const pick = btn.dataset.home;
+      setTimeout(() => {
+        const msg = document.querySelector('.today-home__msg');
+        if (!msg) return;
+        msg.innerHTML = pick === 'rank'
+          ? '已設定，下次打開網站會先到成交值排行 · <a class="linky" href="#/rank">現在去看 →</a>'
+          : '已設定，下次打開網站會先到這一頁';
+      }, 0);
     }));
 
     const boxes = {};
