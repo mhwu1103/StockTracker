@@ -26,17 +26,36 @@
 write_if_changed 寫，內容沒變的不動 —— 不然每天都是一千多個檔的差異，
 而其中有幾百檔根本沒動。
 
+舊日子不重寫（2026-12 起）：連續榜、漲跌、累計、平常量這四種逐日檔，最近
+FREEZE_RECENT 個交易日照常重寫，更早而且檔案已經在的視為定案不動。不然 prune_data.py
+每天刪掉最舊的一天，視窗起點一移，起點附近的累計與連續天數就跟著變，每天改寫幾百個檔。
+要整段重寫（改了欄位格式）就加 --rebuild-all。
+
 用法：
     python scripts/build_institutions.py
+    python scripts/build_institutions.py --rebuild-all
 """
 
 from __future__ import annotations
 
+import argparse
 import sys
 from datetime import datetime
 
 import institutions as insti
 import twse
+
+
+# 最近幾個交易日的逐日衍生檔每次都重寫；更早而且檔案已經在的不再動
+FREEZE_RECENT = 5
+FROZEN_BEFORE = None      # main() 依交易日清單設定；None＝全部重寫
+
+
+def write_dated(path, date_iso: str, payload) -> bool:
+    """逐日衍生檔的寫法：定案的日子（早於 FROZEN_BEFORE、檔案已經在）不寫。回傳有沒有寫。"""
+    if FROZEN_BEFORE and date_iso < FROZEN_BEFORE and path.exists():
+        return False
+    return twse.write_if_changed(path, payload)
 
 
 def trading_context(dates: list):
@@ -107,7 +126,7 @@ def build_runs(dates: list, tables: dict, trading: list, before: dict, close_at)
         returns = {c: insti.run_return(r, base_close(r.market, r.since, c))
                    for c, r in kept.items()}
         payload = insti.build_run_payload(date_iso, runs, dates[0], returns)
-        insti.write_json(insti.run_path(date_iso), payload)
+        write_dated(insti.run_path(date_iso), date_iso, payload)
         latest = payload
 
     drop_orphans(insti.INSTI_RUN_DIR, set(dates), "連續榜")
@@ -149,7 +168,7 @@ def build_chg(dates: list, closes: dict, before: dict, close_at) -> int:
             prev_closes(prev_iso) if prev_iso else {})
         if not payload["n"]:
             blank.append(date_iso)
-        insti.write_json(insti.chg_path(date_iso), payload)
+        write_dated(insti.chg_path(date_iso), date_iso, payload)
         latest = payload
 
     drop_orphans(insti.INSTI_CHG_DIR, set(dates), "漲跌")
@@ -210,7 +229,7 @@ def build_sum(dates: list, legs: dict, trading: list, before: dict, close_at) ->
             wins[window] = (days, rows)
 
         payload = insti.build_sum_payload(date_iso, wins, meta)
-        insti.write_json(insti.sum_path(date_iso), payload)
+        write_dated(insti.sum_path(date_iso), date_iso, payload)
         latest = payload
 
     drop_orphans(insti.INSTI_SUM_DIR, set(dates), "跨日累計")
@@ -257,7 +276,7 @@ def build_base(dates: list, legs: dict) -> int:
             continue
         used = min(insti.BASE_WINDOW, at)
         payload = insti.build_base_payload(date_iso, norms, used)
-        insti.write_json(insti.base_path(date_iso), payload)
+        write_dated(insti.base_path(date_iso), date_iso, payload)
         latest = payload
         wrote += 1
 
@@ -299,6 +318,10 @@ def build_stock(dates: list, legs: dict) -> int:
 
 
 def main() -> int:
+    global FROZEN_BEFORE
+    ap = argparse.ArgumentParser(description="由法人每日檔算出各分頁的衍生檔")
+    ap.add_argument("--rebuild-all", action="store_true", help="逐日衍生檔全部重寫")
+    args = ap.parse_args()
     dates = insti.existing_dates()
     if not dates:
         print("docs/data/insti/daily/ 沒有任何檔案，請先執行 fetch_institutions.py")
@@ -382,6 +405,9 @@ def main() -> int:
 
     close_at = close_reader()
 
+    if not args.rebuild_all and len(dates) > FREEZE_RECENT:
+        FROZEN_BEFORE = dates[-FREEZE_RECENT]
+        print(f"{FROZEN_BEFORE} 以前已經在的逐日衍生檔視為定案不重寫")
     wrote = build_runs(dates, tables, trading, before, close_at)
     folder = insti.INSTI_RUN_DIR.relative_to(twse.ROOT).as_posix()
     print(f"已寫入 {folder}/ 底下 {wrote} 個檔案")

@@ -18,12 +18,26 @@
                                             全市場（close/ 裡有的代號都出），沒進過前 300 名的
                                             個股頁也要畫得出 K 線
 
+舊日子不重寫（2026-12 起）：
+    網站只留兩年，prune_data.py 每天刪掉最舊的一天。以前這支每次都從現存的第一天重算，
+    連續進榜天數、首次進榜日、MACD／RSI 都跟著「新的第一天」變，每天把兩年內一千多個
+    daily 檔全部改寫一遍（git 一天上百 MB），而且從視窗開始前就在榜上的股票，天數被截在
+    視窗起點、是錯的。現在：
+      - 最近 FREEZE_RECENT 個交易日照常重算（容納補抓與修正）；
+      - 更早、而且已經蓋過章（有 streak 欄位）的日子視為定案：不寫檔，連續進榜天數從
+        檔案裡存的值接著往下算，所以天數不再被截在視窗起點；
+      - index.json 的 streakFrom 記著「連續天數從哪一天開始算得到」。起算日不晚於它的，
+        實際天數可能更長，前端標成「+」。
+    要整段重算（改了欄位格式、回補了很舊的日子）就加 --rebuild-all。
+
 用法：
     python scripts/build_history.py
+    python scripts/build_history.py --rebuild-all
 """
 
 from __future__ import annotations
 
+import argparse
 import json
 import sys
 from collections import defaultdict, deque
@@ -65,6 +79,9 @@ RSI_LEVELS = (70, 50, 30)       # 前端看這三條線的穿越，順序與 rsi
 # 報成「剛站上」是假訊號。前端最多回看 10 日，斷在 10 天以外不影響判讀。
 MA_TRUST_DAYS = 11
 
+# 最近幾個交易日的 daily 檔每次都重算重寫；更早的、已經蓋過章的視為定案不再動
+FREEZE_RECENT = 5
+
 
 def load_day(date_iso: str, scope: str):
     path = twse.daily_path(date_iso, scope)
@@ -90,6 +107,19 @@ def merge_day(date_iso: str, twse_day: dict, tpex_day: dict) -> dict:
     payload["marketCount"] = twse_day["marketCount"] + tpex_day["marketCount"]
     payload["marketValue"] = twse_day["marketValue"] + tpex_day["marketValue"]
     return payload
+
+
+def is_stamped(payload) -> bool:
+    """這一天已經被這支蓋過章：前 200 名都有 streak。抓取端剛寫的檔沒有這個欄位。"""
+    top = [s for s in payload["stocks"] if s["rank"] <= twse.STREAK_RANK]
+    return bool(top) and all("streak" in s for s in top)
+
+
+def seed_streaks(payload, day_index, streaks) -> None:
+    """定案的日子：不重算，照檔案裡存的 streak／since 接續下去。"""
+    for stock in payload["stocks"]:
+        if stock["rank"] <= twse.STREAK_RANK and stock.get("streak"):
+            streaks[stock["code"]] = (stock["streak"], stock["since"], day_index)
 
 
 def update_streaks(payload, day_index, date_iso, streaks) -> bool:
@@ -397,7 +427,23 @@ def stamp_ma(payload, tech_today) -> bool:
     return changed
 
 
+def parse_args():
+    ap = argparse.ArgumentParser(description="重建索引、歷史序列與 daily 檔的衍生欄位")
+    ap.add_argument("--rebuild-all", action="store_true",
+                    help="整段重算並重寫所有 daily 檔（連續天數改從現存的第一天算起）")
+    return ap.parse_args()
+
+
+def previous_streak_from():
+    """上一次 index.json 記的 streakFrom；沒有就回 None。"""
+    try:
+        return json.loads(twse.INDEX_PATH.read_text(encoding="utf-8")).get("streakFrom")
+    except (OSError, ValueError):
+        return None
+
+
 def main() -> int:
+    args = parse_args()
     dates = sorted(set(twse.existing_dates("twse")) | set(twse.existing_dates("tpex")))
     if not dates:
         print("docs/data/daily/ 沒有任何資料，請先執行 fetch_daily.py 或 backfill.py")
@@ -421,6 +467,11 @@ def main() -> int:
     # 寫 K 線時才知道某一檔該歸到哪一邊。
     market_codes = {m: set() for m in ("twse", "tpex")}
 
+    # 這一天之前（不含）的日子，蓋過章的就是定案
+    cutoff = None if args.rebuild_all or len(dates) <= FREEZE_RECENT else dates[-FREEZE_RECENT]
+    frozen_days = defaultdict(int)
+    first_frozen = False          # 第一天是不是定案的：是的話連續天數接得到更早，streakFrom 沿用舊值
+
     exright = load_exright()
     for day_index, date_iso in enumerate(dates):
         # 均線、MACD 與 K 線吃的都是全市場四價（docs/data/close/），跟排行的前 300 名無關
@@ -439,7 +490,12 @@ def main() -> int:
 
         days = {scope: load_day(date_iso, scope) for scope in ("twse", "tpex")}
         both = days["twse"] and days["tpex"]
-        days["all"] = merge_day(date_iso, days["twse"], days["tpex"]) if both else None
+        old = cutoff is not None and date_iso < cutoff
+        stored = load_day(date_iso, "all") if old and both else None
+        if stored is not None and is_stamped(stored):
+            days["all"] = stored          # 定案的合併檔直接用，不重合併（重合併會洗掉已存的天數）
+        else:
+            days["all"] = merge_day(date_iso, days["twse"], days["tpex"]) if both else None
 
         for scope in twse.SCOPES:
             payload = days[scope]
@@ -450,14 +506,24 @@ def main() -> int:
                     series[scope][key].append(None)
                 continue
 
-            changed = update_streaks(payload, day_index, date_iso, streaks[scope])
-            # 新高天數要以「這個範圍自己的交易日」計數，缺資料的日子不能算進去
-            changed |= stamp_vol_high(payload, vol_stacks[scope], vol_seq[scope])
-            vol_seq[scope] += 1
-            changed |= stamp_ma(payload, tech_today)
-            if scope == "all" or changed:
-                if twse.write_if_changed(twse.daily_path(date_iso, scope), payload):
-                    rewritten[scope] += 1
+            frozen = old and is_stamped(payload)
+            if frozen:
+                seed_streaks(payload, day_index, streaks[scope])
+                frozen_days[scope] += 1
+                if day_index == 0 and scope == "all":
+                    first_frozen = True
+                # 量的堆疊照樣要走，後面的日子才算得出新高天數；算出來的不寫回檔案
+                stamp_vol_high(payload, vol_stacks[scope], vol_seq[scope])
+                vol_seq[scope] += 1
+            else:
+                changed = update_streaks(payload, day_index, date_iso, streaks[scope])
+                # 新高天數要以「這個範圍自己的交易日」計數，缺資料的日子不能算進去
+                changed |= stamp_vol_high(payload, vol_stacks[scope], vol_seq[scope])
+                vol_seq[scope] += 1
+                changed |= stamp_ma(payload, tech_today)
+                if scope == "all" or changed:
+                    if twse.write_if_changed(twse.daily_path(date_iso, scope), payload):
+                        rewritten[scope] += 1
 
             stocks = payload["stocks"]
             if scope in board_codes:
@@ -507,6 +573,10 @@ def main() -> int:
     kline_range = {m: {"from": kline_days[m][0], "to": kline_days[m][-1]}
                    for m in ("twse", "tpex") if kline_days[m]}
 
+    # 連續天數從哪一天算得到：第一天是定案的，就接得到上一次記的那天；否則是現存的第一天
+    prev_from = previous_streak_from()
+    streak_from = prev_from if first_frozen and prev_from and prev_from <= dates[0] else dates[0]
+
     twse.write_json(
         twse.INDEX_PATH,
         {
@@ -515,11 +585,16 @@ def main() -> int:
             "years": sorted({d[:4] for d in dates}, reverse=True),
             "dates": dates,
             "kline": kline_range,
+            "streakFrom": streak_from,
             "scopes": {s: series[s] for s in twse.SCOPES},
         },
     )
     print(f"index.json：{len(dates)} 個交易日（{dates[0]} ~ {dates[-1]}）")
 
+    if cutoff:
+        print(f"{cutoff} 以前蓋過章的日子視為定案不重寫"
+              f"（{'、'.join(f'{twse.SCOPE_NAMES[s]} {frozen_days[s]}' for s in twse.SCOPES)} 天）；"
+              f"連續進榜天數從 {streak_from} 算起")
     for scope in twse.SCOPES:
         if rewritten[scope]:
             print(f"{twse.SCOPE_NAMES[scope]}：更新了 {rewritten[scope]} 個每日檔")

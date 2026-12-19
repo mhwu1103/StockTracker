@@ -596,9 +596,17 @@ function deltaBadge(cur, prev) {
  * 連續進前 200 名的天數；若連到資料起點則以 + 表示實際可能更長。
  * withDate 為真時一併標出這段連續進榜是從哪一天開始的。
  */
+/**
+ * 連續進榜天數從哪一天算得到。build_history.py 不再重寫舊日子、天數從定案的檔接著算，
+ * 所以這一天可能早於現存的第一天（index.json 的 streakFrom）；舊的 index.json 沒有就退回第一天。
+ */
+function streakFloor() {
+  return state.index.streakFrom || state.index.dates[0];
+}
+
 function streakLabel(stock, withDate = false) {
   if (!stock || !stock.streak) return null;
-  const truncated = stock.since === state.index.dates[0];
+  const truncated = stock.since <= streakFloor();
   const days = `連 ${stock.streak}${truncated ? '+' : ''} 天`;
   return withDate ? `${stock.since} 起 · ${days}` : days;
 }
@@ -4517,8 +4525,8 @@ async function renderStock(view, code) {
         <div class="stat"><b>${streak ?? '—'}</b><span>連續進前 ${TOP}</span></div>
         <div class="stat"><b class="sm">${todayEntry?.since ?? '—'}</b><span>連續起算日</span></div>
       </div>
-      ${todayEntry && todayEntry.since === state.index.dates[0]
-        ? `<p class="note">這段連續進榜從本站最早一天（${state.index.dates[0]}）就開始了，實際天數可能更長。</p>`
+      ${todayEntry && todayEntry.since && todayEntry.since <= streakFloor()
+        ? `<p class="note">這段連續進榜從本站算得到的第一天（${streakFloor()}）就開始了，實際天數可能更長。</p>`
         : ''}` : `<p class="note">這一檔在本站資料期間（${state.index.dates[0]} 起）沒有進過成交值前 ${TOP} 名，
         所以沒有名次與成交值的紀錄；K 線、法人、營收照常。</p>`}
     </section>
