@@ -343,7 +343,10 @@ const STRATEGY_NAMES = { a: '動能＋營收創高', b: '好財報＋開高', c:
 
 async function loadStockEvents(code, from, to, warmFrom = from) {
   const y0 = Number(warmFrom.slice(0, 4));
-  const y1 = Number(to.slice(0, 4));
+  // 年檔只讀到最新資料日那一年：往後看跨了年，明年那份還不存在，抓了只會 404
+  const dates = state.index && state.index.dates;
+  const lastYear = dates && dates.length ? Number(dates[dates.length - 1].slice(0, 4)) : Infinity;
+  const y1 = Math.max(y0, Math.min(Number(to.slice(0, 4)), lastYear));
   const years = [];
   for (let y = y0; y <= y1; y += 1) years.push(y);
   const [ex, disp, strat] = await Promise.all([
@@ -3794,6 +3797,9 @@ function loadJudgeFile(name) {
  */
 let stockPaint = 0;
 let stockObservers = [];
+// 規則判定那幾份全市場檔載過一次之後，之後每次重畫（換門檻、換 k、換日期）都先算好再整頁換上去，
+// 不再先放「載入中…」：那一段一縮，手機上整頁的高度跟著縮，捲動位置會被夾掉、正在看的那段往上跳
+let stockJudgeLoaded = false;
 
 /** el 捲到可視範圍附近（上下各多 400px）才跑 fn，只跑一次 */
 function stockWhenNear(el, fn) {
@@ -3811,12 +3817,15 @@ function stockWhenNear(el, fn) {
   stockObservers.push(io);
 }
 
-/** 'YYYY-MM-DD' 往後 n 天，但不跨年（事件檔一年一份，跨年的那份多半還不存在，抓了只會 404） */
-function daysAheadInYear(date, n) {
+/**
+ * 'YYYY-MM-DD' 往後 n 天，可以跨年。事件檔一年一份，明年那份要等到明年才會有，
+ * loadStockEvents 只讀到最新資料日那一年；12 月底公告、1 月才開始的處置收在今年的檔裡，照樣列得到。
+ * 明年 1 月的除權息則要等明年的檔出來（官方的除權息計算表也是按年查）。
+ */
+function daysAhead(date, n) {
   const d = new Date(`${date}T00:00:00Z`);
   d.setUTCDate(d.getUTCDate() + n);
-  const out = d.toISOString().slice(0, 10);
-  return out.slice(0, 4) === date.slice(0, 4) ? out : `${date.slice(0, 4)}-12-31`;
+  return d.toISOString().slice(0, 10);
 }
 
 /** 兩個 'YYYY-MM' 差幾個月 */
@@ -3959,6 +3968,7 @@ async function stockJudgeHtml(code, bars, held) {
   } else {
     const row = rule.stocks[code] || null;
     const lv = J.trend.taiexLevel(rule.taiex && rule.taiex.c);
+    // 加權指數湊不滿 60 天就判不了溫控：門派照判，但下面明講沒算溫控，不能當成「全數站上」
     const level = lv ? lv.level : 0;
     const say = (j) => `<b class="judge-tone judge-tone--${j.tone}">${esc(j.say)}</b>`;
     const verdicts = held.length
@@ -3975,10 +3985,12 @@ async function stockJudgeHtml(code, bars, held) {
       }).join('');
     const lines = J.trend.lines(row).map((l) => (l.line === null
       ? `<span class="chip">${esc(l.label)} —</span>`
-      : `<span class="chip"><em class="${trend(l.gap)}">${l.gap >= 0 ? '站上' : '跌破'}</em>${esc(l.label)} ${signedPct2(l.gap, 1)}</span>`)).join('');
+      // 接在中文字後面，數字前要空一格：「站上 10 日線」「跌破月線」
+      : `<span class="chip"><em class="${trend(l.gap)}">${l.gap >= 0 ? '站上' : '跌破'}</em>${/^\d/.test(l.label) ? ' ' : ''}${esc(l.label)} ${signedPct2(l.gap, 1)}</span>`)).join('');
     trendBody = `<ul class="judge-list">${verdicts}</ul>
       ${lines ? `<p class="judge-chips">${lines}</p>` : ''}
-      <p class="note">大盤溫控：<b>${esc(J.trend.LEVELS[level].title)}</b>（${esc(J.trend.LEVELS[level].act)}）。
+      <p class="note">${lv ? `大盤溫控：<b>${esc(J.trend.LEVELS[level].title)}</b>（${esc(J.trend.LEVELS[level].act)}）。`
+        : '大盤溫控：<b>判不了</b>（加權指數不滿 60 天），上面的判定<b>沒有算進溫控</b>——大盤若已跌破季線，短中線一律清空。'}
         ${held.length ? '' : '這一檔不在「我的持股」裡，上面是照短線、中線兩派各判一次；加進持股就照你選的門派判。'}
         資料日 ${esc(rule.date || '—')}。</p>`;
   }
@@ -3986,7 +3998,10 @@ async function stockJudgeHtml(code, bars, held) {
   // ---- 價值紀律 ----
   const daily = bars.filter((r) => r.date <= state.date);
   const fh = J.value.fromHigh(daily, 60);
-  const fhText = fh === null ? '' : `離 60 日高點 <b class="${trend(fh)}">${signedPct2(fh, 1)}</b>。`;
+  // 這個數字跟著上面選的日期（K 線只到那一天），本益比卻是最新一天的，日期不同就把日期寫出來
+  const fhDay = daily.length ? daily[daily.length - 1].date : null;
+  const fhAt = fhDay && value && value.peAsof && fhDay !== value.peAsof ? `${fhDay} ` : '';
+  const fhText = fh === null ? '' : `${fhAt}離 60 日高點 <b class="${trend(fh)}">${signedPct2(fh, 1)}</b>。`;
   let valueBody;
   if (!value) {
     valueBody = `<p class="hint">價值紀律的資料（value.json）載不到。</p>${fhText ? `<p class="note">${fhText}</p>` : ''}`;
@@ -4042,7 +4057,7 @@ async function stockJudgeHtml(code, bars, held) {
     <div class="judge-row"><h3>價值紀律 <a class="linky" href="value.html?q=${esc(code)}">估值卡 ↗</a></h3>${valueBody}</div>
     <div class="judge-row"><h3>MK 七步 <a class="linky" href="gooaye.html?q=${esc(code)}">MK 頁 ↗</a></h3>${mkBody}</div>
     ${latest && latest !== state.date ? `<p class="note">判定一律用各頁最新一天（${esc(latest)}）的資料，
-      不跟著上面選的日期回到 ${esc(state.date)}。</p>` : ''}`;
+      不跟著上面選的日期回到 ${esc(state.date)}；只有「離 60 日高點」是用 K 線算到 ${esc(state.date)}。</p>` : ''}`;
 }
 
 /** 事件段：最近一年的除權息、處置、策略進出，新的在上面；還沒到的（除權息、明天處置）排最上面 */
@@ -4050,7 +4065,11 @@ function stockEventsCard(events, code, disposal) {
   const rows = events.items.slice();
   if (disposal && disposal.asof === state.date) {
     const next = (disposal.today || []).find((r) => r.c === code);
-    if (next) rows.push({ date: next.from, kind: 'disp', label: `第 ${next.k} 次處置 ${next.from}～${next.to}（約每 ${next.mins} 分鐘撮合，${state.date} 公告）` });
+    // 年檔本來就收已公告、還沒開始的處置（loadStockEvents 往後多看一個月），那份有了就不再列一次
+    const listed = next && events.items.some((e) => e.kind === 'disp' && e.date === next.from);
+    if (next && !listed) {
+      rows.push({ date: next.from, kind: 'disp', label: `第 ${next.k} 次處置 ${next.from}～${next.to}（約每 ${next.mins} 分鐘撮合，${state.date} 公告）` });
+    }
   }
   rows.sort((a, b) => b.date.localeCompare(a.date));
   const LIMIT = 30;
@@ -4077,7 +4096,7 @@ async function renderStock(view, code) {
 
   const [{ name, byDate }, todayPayload, instiSeries, revRaw, holderSeries, structCodes] = await Promise.all([
     seriesFor(code), loadDaily(state.date), loadInstiStock(code), loadRevStock(code),
-    loadHolderStock(code), loadStructCodes().catch(() => null)]);
+    loadHolderStockIfListed(code), loadStructCodes().catch(() => null)]);
   const revenue = revRows(revRaw);
   // 沒進過成交值前 300 名的也照畫：K 線（全市場都有）、法人、營收；只有名次與成交值那幾塊沒有
   const ranked = byDate.size > 0;
@@ -4106,7 +4125,7 @@ async function renderStock(view, code) {
   const [series, events, disposal, strat] = await Promise.all([
     loadKlineAuto(code, market, monthBack(labels[0].slice(0, 7), KLINE_LEAD_MONTHS), state.date.slice(0, 7))
       .then((rows) => fillCandles(rows).filter((r) => r.date <= state.date)),
-    loadStockEvents(code, eventsFrom, daysAheadInYear(state.date, 30)),
+    loadStockEvents(code, eventsFrom, daysAhead(state.date, 30)),
     loadJudgeFile('disposal.json'),
     yearFile(`${DATA}/strategy.json`),
   ]);
@@ -4158,7 +4177,18 @@ async function renderStock(view, code) {
   const structK = state.structK;
   const structNow = structRow ? structAt(structRow, structK) : null;
 
+  // 同一檔重畫（按集保門檻、結構 k、換日期）時，判定段先算好直接放進去，高度才不會先塌再長回來
+  let judgeHtml = null;
+  if (stockJudgeLoaded) {
+    judgeHtml = await stockJudgeHtml(code, series, held).catch(() => null);
+    if (paint !== stockPaint) return;
+  }
+  // 展開過的「K 線怎麼讀」「各門檻一次看」「MK 七步」，重畫完照樣展開（同一檔才算，換檔就收起來）
+  const reopen = $('#sec-head') && view.dataset.stock === code
+    ? new Set([...view.querySelectorAll('details[open] > summary')].map((el) => el.textContent.trim())) : new Set();
+
   const watched = state.watch.has(code);
+  view.dataset.stock = code;
   view.innerHTML = `
     ${stockAnchors(sections)}
     <section class="card stock-head" id="sec-head">
@@ -4215,7 +4245,7 @@ async function renderStock(view, code) {
     </section>
     <section class="card" id="sec-judge">
       <h2>規則判定 <small>三派各自怎麼看這一檔</small></h2>
-      <div id="judge-body"><p class="hint">載入中…</p></div>
+      <div id="judge-body">${judgeHtml || '<p class="hint">載入中…</p>'}</div>
     </section>
     <div id="sec-chips" class="stock-sec">
     <section class="card">
@@ -4318,18 +4348,26 @@ async function renderStock(view, code) {
       <div class="chart-box lwc" id="c-value"></div>
     </section>` : ''}
     </div>`;
+  if (reopen.size) {
+    view.querySelectorAll('details > summary').forEach((el) => {
+      if (reopen.has(el.textContent.trim())) el.parentElement.open = true;
+    });
+  }
   placeStockAnchors();
 
-  // 規則判定：捲到附近才載那幾份全市場檔
-  stockWhenNear($('#sec-judge'), async () => {
-    const box = $('#judge-body');
-    try {
-      const html = await stockJudgeHtml(code, series, held);
-      if (paint === stockPaint && box.isConnected) box.innerHTML = html;
-    } catch (err) {
-      if (box.isConnected) box.innerHTML = `<p class="hint">${esc(err.message)}</p>`;
-    }
-  });
+  // 規則判定：捲到附近才載那幾份全市場檔（載過了上面已經放好，不用再等）
+  if (!judgeHtml) {
+    stockWhenNear($('#sec-judge'), async () => {
+      const box = $('#judge-body');
+      try {
+        const html = await stockJudgeHtml(code, series, held);
+        stockJudgeLoaded = true;
+        if (paint === stockPaint && box.isConnected) box.innerHTML = html;
+      } catch (err) {
+        if (box.isConnected) box.innerHTML = `<p class="hint">${esc(err.message)}</p>`;
+      }
+    });
+  }
 
   try {
     if (drawn) {
@@ -4489,6 +4527,16 @@ function loadHolderStock(code) {
     state.holderStock.set(code, getJSON(`${DATA}/holders/stock/${code}.json`).catch(() => null));
   }
   return state.holderStock.get(code);
+}
+
+/**
+ * 個股頁用：目錄有列出代號清單（index.json 的 codes）就先對一下，沒有序列的不去抓，免得每開一檔就多一則 404。
+ * 舊版的目錄沒有 codes，照舊直接抓。
+ */
+async function loadHolderStockIfListed(code) {
+  const index = await loadHolderIndex().catch(() => null);
+  if (index && Array.isArray(index.codes) && !index.codes.includes(code)) return null;
+  return loadHolderStock(code);
 }
 
 const daysBetween = (from, to) => Math.round((new Date(to) - new Date(from)) / 86400000);
