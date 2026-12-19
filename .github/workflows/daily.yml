@@ -2,9 +2,19 @@ name: 每日更新成交值排行
 
 on:
   schedule:
-    # UTC 08:30 = 台灣 16:30，收盤資料此時已更新完成
+    # GitHub 的排程在尖峰時段常晚好幾個小時、甚至整次跳過（2026-12 實測晚 7～20 小時），
+    # 所以一天排四次：台灣 16:30、18:10、20:40、23:10。先跑到的那次做完，後面的由 gate 跳過；
+    # 前一次失敗的話，下一次自然補跑。
     - cron: "30 8 * * 1-5"
+    - cron: "10 10 * * 1-5"
+    - cron: "40 12 * * 1-5"
+    - cron: "10 15 * * 1-5"
   workflow_dispatch:
+    inputs:
+      force:
+        description: "今天的資料已經在了也照跑"
+        type: boolean
+        default: false
 
 permissions:
   contents: write   # 把資料 commit 回倉庫
@@ -16,17 +26,59 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # 今天的資料已經 commit 過就不再跑一次。判斷只看 main 上 index.json 的 latest：
+  # 台灣 15:00 以後應該要有今天的，之前應該要有上一個平日的。國定假日永遠等不到「今天」，
+  # 那幾天每一次排程都會照跑（沒有新資料、不會 commit），代價是幾十分鐘的 runner。
+  # 讀不到 index.json 時寧可照跑。
+  gate:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      run: ${{ steps.check.outputs.run }}
+    steps:
+      - name: 今天做過了沒
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FORCE: ${{ github.event.inputs.force }}
+        run: |
+          if [ "$FORCE" = "true" ]; then
+            echo "手動指定照跑"; echo "run=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          latest=$(gh api -H "Accept: application/vnd.github.raw" \
+            "repos/$GITHUB_REPOSITORY/contents/docs/data/index.json" \
+            | python3 -c 'import json,sys; print(json.load(sys.stdin)["latest"])' || echo "")
+          expected=$(python3 - <<'PY'
+          from datetime import datetime, timedelta, timezone
+          now = datetime.now(timezone(timedelta(hours=8)))
+          day = now.date() if now.hour >= 15 else now.date() - timedelta(days=1)
+          while day.weekday() >= 5:
+              day -= timedelta(days=1)
+          print(day.isoformat())
+          PY
+          )
+          echo "main 上的最新資料日：${latest:-讀不到}；這時候應該要有：$expected"
+          if [ -n "$latest" ] && [[ ! "$latest" < "$expected" ]]; then
+            echo "已經做過了，這次跳過。"; echo "run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+
   update:
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
     runs-on: ubuntu-latest
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      # 抓完整歷史：下面的「提交資料變更」在推不上去時要 rebase 到遠端的新 commit，
-      # 淺 clone 做這件事不保險。這個倉庫只有百來個 commit，抓全份的成本是幾秒鐘。
+      # 下面的「提交資料變更」在推不上去時要 rebase 到遠端的新 commit，只要找得到共同祖先就好；
+      # 一次流程跑不到一小時，期間 main 不會多出 30 個 commit。以前抓全份歷史，
+      # 倉庫長到 800 MB 之後 checkout 要二十幾秒、而且只會越來越久。
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0
+          fetch-depth: 30
 
       - uses: actions/setup-python@v5
         with:

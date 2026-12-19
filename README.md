@@ -1792,7 +1792,10 @@ python scripts/build_holders.py
 每天的資料是由 GitHub 配發的臨時虛擬機提交的，作者顯示為 `github-actions[bot]`，
 用的是每次執行自動產生、結束即失效的 `GITHUB_TOKEN`，你不需要設定任何金鑰。
 
-之後每個交易日台灣時間 16:30 左右會自動更新。
+之後每個交易日台灣時間 16:30 左右會自動更新。GitHub 的排程常晚好幾個小時，所以 daily.yml 一天排四次
+（16:30、18:10、20:40、23:10），最前面的 gate 看 main 上 `index.json` 的最新資料日，今天做過了就跳過；
+手動觸發也一樣，要照跑就勾 force。想準時一點，可以用 Windows 工作排程器在平日 16:45 跑
+`scripts/trigger_daily.ps1`（註冊方式寫在檔頭）。
 
 ## Telegram 每日推播（選用）
 
