@@ -61,6 +61,7 @@ def backfill_scope(scope, days, sleep_sec, force) -> int:
     print(f"平日 {len(days)} 天，需抓取 {len(todo)} 天（已完整 {len(days) - len(todo)} 天）")
 
     fetched = holidays = 0
+    blocked = []
     for i, day in enumerate(todo, start=1):
         prefix = f"[{label} {i}/{len(todo)}] {day}"
         try:
@@ -74,6 +75,17 @@ def backfill_scope(scope, days, sleep_sec, force) -> int:
             print(f"{prefix} 非交易日，跳過")
         else:
             date_iso, records = result
+            hard, soft = twse.sanity_check(
+                date_iso, scope, {r["code"]: r["close"] for r in records if r["close"] is not None})
+            for note in soft:
+                print(f"{prefix} 提醒：{note}")
+            if hard:
+                for note in hard:
+                    print(f"{prefix} 不寫檔：{note}")
+                blocked.append(date_iso)
+                if i < len(todo):
+                    time.sleep(sleep_sec)
+                continue
             payload = twse.build_payload(date_iso, source, records)
             twse.write_daily(payload, scope)
             twse.write_closes(date_iso, scope, records)
@@ -86,6 +98,10 @@ def backfill_scope(scope, days, sleep_sec, force) -> int:
             time.sleep(sleep_sec)
 
     print(f"{label} 完成：新增 {fetched} 個交易日、跳過 {holidays} 個非交易日")
+    if blocked:
+        # 其他日子照樣補完再報錯，這一步變紅、健康檢查推播；沒寫的日子下次重跑會再抓
+        print(f"! {label}：{len(blocked)} 天沒通過內容檢查、沒有寫檔：{', '.join(blocked)}")
+        return 1
     return 0
 
 
@@ -101,9 +117,12 @@ def main() -> int:
         cursor -= timedelta(days=1)
 
     print(f"範圍 {start} ~ {end}")
+    failed = False
     for scope in scopes:
-        if backfill_scope(scope, days, sleep_sec, force):
-            return 1
+        # 一個市場出錯，另一個照樣補完再報錯
+        failed |= bool(backfill_scope(scope, days, sleep_sec, force))
+    if failed:
+        return 1
 
     print("\n接著執行：python scripts/build_history.py")
     return 0

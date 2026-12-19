@@ -39,6 +39,7 @@ SOURCES = [
 
 def main() -> int:
     ok = 0
+    blocked = []
     for scope, source, fetch in SOURCES:
         label = twse.SCOPE_NAMES[scope]
         try:
@@ -49,6 +50,16 @@ def main() -> int:
 
         if not records:
             print(f"{label}：沒有取得任何有成交的個股，可能今天不是交易日或資料尚未更新。")
+            continue
+
+        hard, soft = twse.sanity_check(
+            date_iso, scope, {r["code"]: r["close"] for r in records if r["close"] is not None})
+        for note in soft:
+            print(f"{label} {date_iso}：提醒 —— {note}")
+        if hard:
+            for note in hard:
+                print(f"{label} {date_iso}：不寫檔 —— {note}")
+            blocked.append(label)
             continue
 
         payload = twse.build_payload(date_iso, source, records)
@@ -64,6 +75,11 @@ def main() -> int:
                   f"  {stock['value'] / 1e8:,.1f} 億")
         print(f"  已寫入 {path.relative_to(twse.ROOT)}")
 
+    # 內容檢查沒過的要讓這一步變紅（它沒設 continue-on-error），健康檢查才會推播；
+    # 檔案沒寫，晚一點的排程或隔天的 backfill.py 會重抓
+    if blocked:
+        print(f"\n{'、'.join(blocked)}的資料沒通過內容檢查，沒有寫檔")
+        return 1
     if not ok:
         return 1
     print("\n接著執行：python scripts/build_history.py")

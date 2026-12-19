@@ -260,6 +260,58 @@ def write_closes(date_iso: str, scope: str, records: list) -> Path:
 
 
 # --------------------------------------------------------------------------- #
+# 寫檔之前的內容檢查
+# --------------------------------------------------------------------------- #
+# 健康檢查只看日期：來源只回了一部分、或把前一天的資料掛上今天的日期，日期都對，
+# 畫面也不會報錯，只是安靜地錯。這幾條很便宜，寫檔之前先擋。
+SANE_COUNT_DIFF = 0.20      # 有成交的檔數跟前一個交易日差超過兩成：多半是來源只回了一部分
+SANE_SAME_CLOSE = 0.90      # 九成以上的股票收盤價跟前一天一模一樣：多半是前一天的資料換了日期
+SANE_MIN_OVERLAP = 200      # 兩天共同的代號太少就不判第二條（資料起點、市場剛開始收）
+SANE_BIG_MOVE = 10.5        # 漲跌停是 ±10%，超過的只列出來不擋（處置、ETF、減資恢復交易都可能）
+
+
+def _exright_on(date_iso: str) -> set:
+    path = DATA_DIR / "exright" / f"{date_iso[:4]}.json"
+    if not path.exists():
+        return set()
+    events = json.loads(path.read_text(encoding="utf-8"))
+    return {code for code, rows in events.items() if any(d == date_iso for d, _ in rows)}
+
+
+def sanity_check(date_iso: str, scope: str, closes: dict) -> tuple:
+    """拿當天全市場收盤價（代號 -> 收盤）跟前一個交易日的 close/ 檔比。
+
+    回傳 (擋下來的問題, 只列出來的提醒)，兩個都是字串清單。前一個交易日的檔不在就都不判。
+    """
+    prev_days = [d for d in existing_close_dates(scope) if d < date_iso]
+    if not prev_days:
+        return [], []
+    prev_day = prev_days[-1]
+    prev = json.loads(close_path(prev_day, scope).read_text(encoding="utf-8"))["c"]
+    hard, soft = [], []
+
+    if prev:
+        diff = (len(closes) - len(prev)) / len(prev)
+        if abs(diff) > SANE_COUNT_DIFF:
+            hard.append(f"有成交的檔數 {len(closes)}，前一個交易日 {prev_day} 是 {len(prev)}"
+                        f"（{diff:+.0%}），來源可能只回了一部分")
+
+    both = [c for c in closes if c in prev and prev[c]]
+    if len(both) >= SANE_MIN_OVERLAP:
+        same = sum(1 for c in both if closes[c] == prev[c]) / len(both)
+        if same > SANE_SAME_CLOSE:
+            hard.append(f"{same:.0%} 的股票收盤價跟 {prev_day} 一模一樣，可能是前一天的資料換了日期")
+
+    skip = _exright_on(date_iso)
+    big = sorted(((closes[c] / prev[c] - 1) * 100, c) for c in both
+                 if c not in skip and abs(closes[c] / prev[c] - 1) * 100 > SANE_BIG_MOVE)
+    if big:
+        sample = "、".join(f"{c} {ch:+.1f}%" for ch, c in sorted(big, key=lambda x: -abs(x[0]))[:8])
+        soft.append(f"{len(big)} 檔漲跌超過 ±{SANE_BIG_MOVE}%（不在除權息名單裡）：{sample}")
+    return hard, soft
+
+
+# --------------------------------------------------------------------------- #
 # 來源一：當日全部上市收盤行情（OpenAPI）
 # --------------------------------------------------------------------------- #
 def fetch_stock_day_all():
