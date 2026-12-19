@@ -172,6 +172,22 @@ def pct(x, d=1):
     return None if x is None or not np.isfinite(x) else round(float(x) * 100, d)
 
 
+def avg_volume(dates: list, days: int = 20) -> dict:
+    """最近 days 個交易日的平均成交量（張），代號 -> 張。策略頁的下單試算拿來算「佔均量多少」。
+
+    close/ 的 v 表 2026-12 才加，沒有量的日子不算進分母；一天都沒有就不出。
+    """
+    tot, cnt = {}, {}
+    for d in dates[-days:]:
+        for m in ("twse", "tpex"):
+            path = os.path.join(SITE, "close", m, f"{d}.json")
+            x = load(path) if os.path.exists(path) else None
+            for code, v in ((x or {}).get("v") or {}).items():
+                tot[code] = tot.get(code, 0) + v
+                cnt[code] = cnt.get(code, 0) + 1
+    return {c: round(tot[c] / cnt[c]) for c in tot if cnt[c]}
+
+
 def update_ledger(accounts: dict) -> list:
     """把每個帳的已出場交易與每日淨值併進 strategy_ledger.json（只增不改）。回傳對不上的地方。
 
@@ -236,6 +252,12 @@ def main() -> int:
     def row(k, extra):
         c = D.codes[k]
         return {"c": c, "n": D.names.get(c, c), "ind": ind.get(c), **extra}
+
+    vol20 = avg_volume(dates)
+
+    def sig_row(k, extra):
+        """訊號那一列多帶近 20 日均量（張），下單試算要用"""
+        return row(k, {**extra, "v20": vol20.get(D.codes[k])})
 
     def holding(p):
         k = p["k"]
@@ -354,7 +376,7 @@ def main() -> int:
         held = k in staying
         buy = not held and n_buy < free
         n_buy += buy
-        signals.append(row(k, {
+        signals.append(sig_row(k, {
             "close": float(D.RC[last, k]), "r20": pct(D.ret20[last, k]),
             "m": info[0] if info else None, "yoy": info[2] if info else None,
             "held": held, "buy": bool(buy),
@@ -374,7 +396,7 @@ def main() -> int:
         held = k in staying_x
         buy = not held and n_buy_x < free_x
         n_buy_x += buy
-        signals_x.append(row(k, {"close": float(D.RC[last, k]), "r20": pct(D.ret20[last, k]),
+        signals_x.append(sig_row(k, {"close": float(D.RC[last, k]), "r20": pct(D.ret20[last, k]),
                                  "held": held, "buy": bool(buy)}))
     cand_out = {
         "name": f"創 {S.CAND_HIGH} 日新高 ＋ 營收創新高", "rule": {**S.RULE, "high": S.CAND_HIGH},
@@ -394,7 +416,7 @@ def main() -> int:
         held = k in staying_b
         buy = not held and n_buy_b < free_b
         n_buy_b += buy
-        signals_b.append(row(k, {
+        signals_b.append(sig_row(k, {
             "close": float(D.RC[last, k]), "r20": pct(D.ret20[last, k]),
             "q": f"{p1[:4]} Q{int(p1[5:7]) // 3}", "g": pct(g) if isinstance(g, float) else None,
             "gt": g if isinstance(g, str) else None, "react": pct(react),
@@ -425,7 +447,7 @@ def main() -> int:
         held = k in staying_c
         buy = not held and n_buy_c < free_c
         n_buy_c += buy
-        signals_c.append(row(k, {
+        signals_c.append(sig_row(k, {
             "close": float(D.RCf[last, k]), "r20": pct(D.ret20[last, k]), "r10": pct(up10[k]),
             "k": e["n"], "fr": e["fr"], "to": e["to"], "held": held, "buy": bool(buy),
         }))

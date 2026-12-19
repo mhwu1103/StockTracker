@@ -4011,3 +4011,10 @@ details.pair-note.explain[open] > summary > h2::after { transform: rotate(90deg)
 /* 我的自選：持股的那幾張卡 */
 .wgrid__tag { font-size: 11px; color: var(--accent); }
 .wgrid__card.is-held { box-shadow: inset 3px 0 0 var(--accent); }
+
+/* 策略頁的下單試算 */
+.stg-cap label { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-weight: 600; }
+.stg-cap input { width: 110px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--bg); color: var(--text); font: inherit; }
+.stg-cap small { display: block; margin-top: 6px; }
+.stg-calc { white-space: nowrap; }

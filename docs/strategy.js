@@ -31,9 +31,13 @@ const PAGE = 20;
 // 「今天」不再分三套，strategywhich 只管績效與規則那兩個分頁停在哪一套
 const KEY_TAB = 'stocktracker.strategytab';
 const KEY_STRAT = 'stocktracker.strategywhich';
+// 下單試算：每一套的資金（萬元），只存在這台瀏覽器
+const KEY_CAP = 'stocktracker.stgcap';
+// 一筆單佔近 20 日均量超過這個比例就標紅：處置股分盤撮合、量小，紙上帳的開盤價不一定買得到
+const CAP_VOL_WARN = 1;
 
 // more：「再列 20 檔」按了幾次；open：「今天」每張卡底下的明細有沒有打開（重畫時照原樣）
-const state = { data: null, disp: null, strat: 'a', tab: 'today', more: {}, open: new Set() };
+const state = { data: null, disp: null, strat: 'a', tab: 'today', more: {}, open: new Set(), cap: null };
 const isB = () => state.strat === 'b';
 const isC = () => state.strat === 'c';
 
@@ -257,6 +261,35 @@ const HOLD_SHOWN = 5;
 
 const nameLink = (r) => `<a class="today-stock" href="index.html#/stock/${esc(r.c)}">${esc(r.n || r.c)}</a>`;
 
+/**
+ * 下單試算：每檔買「資金 ÷ 空位數」，用今天收盤估幾張幾股（零股另計），以及佔近 20 日均量多少。
+ * 明天開盤價不一樣，股數會差一點；均量是 build_strategy.py 從 close/ 的量算的（v20，張）。
+ */
+function calcLine(s, slots) {
+  if (!state.cap || !s.close || !slots) return '';
+  const amt = (state.cap * 1e4) / slots;
+  const shares = Math.floor(amt / s.close);
+  if (!shares) return '<small class="today-sub stg-calc">（資金不夠買一股）</small>';
+  const lots = Math.floor(shares / 1000);
+  const odd = shares % 1000;
+  const size = `${lots ? `${lots} 張` : ''}${lots && odd ? ' ' : ''}${odd ? `${odd} 股` : ''}`;
+  const share = s.v20 ? (shares / 1000 / s.v20) * 100 : null;
+  const vol = share === null ? ''
+    : share > CAP_VOL_WARN ? ` · <b class="rule-bad">佔均量 ${fmt(share, 1)}%</b>`
+      : ` · 佔均量 ${fmt(share, share < 0.1 ? 2 : 1)}%`;
+  return `<small class="today-sub stg-calc">（約 ${size}、${fmt(amt / 1e4, 1)} 萬${vol}）</small>`;
+}
+
+/** 下單試算的資金欄：放在三張卡下面，三套共用同一個數字（每一套各自是一筆這麼多的錢） */
+function capCard() {
+  return `<section class="card stg-cap">
+    <label>下單試算：每一套的資金
+      <input type="number" inputmode="decimal" min="0" step="1" data-cap placeholder="例如 100" value="${state.cap ?? ''}"> 萬元</label>
+    <small class="today-sub">只存在這台瀏覽器。明天要買的每一檔列出幾張幾股（資金 ÷ 空位數、以今天收盤估）
+      與佔近 20 日均量的比例，超過 ${CAP_VOL_WARN}% 標紅。</small>
+  </section>`;
+}
+
 /** 「今天」分頁裡一套策略的卡：狀態、明天買、明天賣、持股，底下收著明細 */
 function stratCard(key, label, d, next) {
   const C = key === 'c';
@@ -278,7 +311,7 @@ function stratCard(key, label, d, next) {
     buy = sigs.length ? `不買<small class="today-sub">（今天 ${sigs.length} 檔訊號都不買，名單在明細）</small>` : '不買';
   } else {
     const list = sigs.filter((s) => s.buy);
-    buy = list.length ? list.map(nameLink).join('、')
+    buy = list.length ? list.map((x) => nameLink(x) + calcLine(x, u.slots)).join('、')
       : sigs.length ? `<span class="today-sub">有 ${sigs.length} 檔訊號，但空位都滿了或已持有</span>` : '<span class="today-sub">沒有訊號</span>';
     if (C) buy += ' <a class="stg-src" href="disposal.html">處置股頁 →</a>';
   }
@@ -338,8 +371,10 @@ function todayAll(next) {
     const d = merged(value);
     return d ? stratCard(value, label, d, next) : '';
   }).join('');
+  // 試算的資金欄放在三張卡後面：手機第一屏要看得到三套（試算的結果照樣寫在各卡的「明天買」）
   return `${regimeCard(data.regime, data.rule.hold)}
-    ${cards}`;
+    ${cards}
+    ${capCard()}`;
 }
 
 /** 「今天」的說明：收合的 <details>，放在分頁列那張卡的右邊 */
@@ -603,6 +638,18 @@ function bind() {
     }
     render();
   });
+  // 下單試算的資金：打完（change）才存、重畫，打字中途不重畫（重畫會把游標弄丟）
+  $('#view').addEventListener('change', (ev) => {
+    const el = ev.target;
+    if (!el.matches || !el.matches('input[data-cap]')) return;
+    const v = parseFloat(el.value);
+    state.cap = Number.isFinite(v) && v > 0 ? v : null;
+    try {
+      if (state.cap) localStorage.setItem(KEY_CAP, String(state.cap));
+      else localStorage.removeItem(KEY_CAP);
+    } catch (err) { /* 記不住就算了 */ }
+    render();
+  });
   // 明細第一次打開才畫（三套全畫出來很長）；記住開著的，按「再列」重畫時不會收起來
   $('#view').addEventListener('toggle', (ev) => {
     const el = ev.target;
@@ -624,6 +671,8 @@ async function main() {
     if (TABS.some((t) => t.value === v)) state.tab = v;
     const w = localStorage.getItem(KEY_STRAT);
     if (STRATS.some((t) => t.value === w)) state.strat = w;
+    const cap = parseFloat(localStorage.getItem(KEY_CAP));
+    if (Number.isFinite(cap) && cap > 0) state.cap = cap;
   } catch (err) { /* 讀不到就用預設 */ }
   // 處置公告只拿來定「下一個交易日」：載不到就退回 C 的訊號或估平日，不擋這一頁
   const disp = fetch(`${DATA}/disposal.json`).then((r) => (r.ok ? r.json() : null)).catch(() => null);
