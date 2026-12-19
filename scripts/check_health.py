@@ -48,6 +48,9 @@ FRESH = [
     ("drawdown.json", lambda d: d["asof"], "跌深"),
     ("futures.json", lambda d: d["d"][-1], "期貨原始資料"),
     ("futpage.json", lambda d: d["asof"], "期貨"),
+    ("structure/index.json", lambda d: d["latest"], "突破回踩"),
+    ("cross/index.json", lambda d: d["end"], "四市題材"),
+    ("us/index.json", lambda d: d["twAsof"], "美股連動"),
 ]
 
 
@@ -84,6 +87,15 @@ def step_info() -> dict:
 CALENDAR = [
     ("macro.json", lambda d: d["vix"]["d"][-1], "總經（VIX）", 7),
     ("macro.json", lambda d: d["us10y"]["d"][-1], "總經（美債殖利率）", 7),
+    # 日股、韓股兩邊要裁到同一天，常比台股晚一天，所以不跟交易日比
+    ("jp/index.json", lambda d: d["asof"], "日股對照", 5),
+    ("kr/index.json", lambda d: d["asof"], "韓股對照", 5),
+    ("us/market.json", lambda d: d["d"][-1], "美股日線", 5),
+    # 月頻的頁：資料月份本來就一個月才動一次，看的是這支 build 有沒有跑（updated）。
+    # 週末加連假最多空 3 天，平日排程即使遇到國定假日也會跑
+    ("season.json", lambda d: d["updated"][:10], "景氣頁月曆", 4),
+    ("cycle.json", lambda d: d["updated"][:10], "景氣頁", 4),
+    ("value_backtest.json", lambda d: d["updated"][:10], "價值頁回測", 4),
 ]
 
 
