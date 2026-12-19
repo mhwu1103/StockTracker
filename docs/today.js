@@ -420,7 +420,7 @@
     busy.sort((a, b) => order(a) - order(b));
     // 持股的出場線要 rule.json 的均線；讀不到就明講，不要讓持股混進「沒事」裡報平安
     const noRule = pos.length && !(rule && rule.stocks)
-      ? `<p class="note rule-bad">紀律頁的均線資料讀不到，持股 ${pos.length} 檔的出場線這次沒有判定（大盤溫控照判），請到
+      ? `<p class="note rule-bad">趨勢紀律頁的均線資料讀不到，持股 ${pos.length} 檔的出場線這次沒有判定（大盤溫控照判），請到
         <a class="accent" href="rule.html">趨勢紀律</a>看。</p>` : '';
     box.innerHTML = `${noRule}${busy.map((x) => `<div class="today-mine">
         <span class="today-mine__who">${stockLink(x.code, x.name)}<small>${x.name === x.code ? '' : `${esc(x.code)} · `}${x.held ? '持股' : '自選'}</small></span>

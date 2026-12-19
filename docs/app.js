@@ -1318,6 +1318,177 @@ async function renderEntry(view) {
 }
 
 // --------------------------------------------------------------------------
+// 分頁：研究（#/research，策略 → 研究）
+//
+// 全站散著好幾份「歷史上這件事之後怎麼樣」的研究：進榜後表現是一整頁、RSI 的回測掛在
+// RSI 頁的選項旁、期貨每張卡下面有判讀、價值與三套策略的回測各在自己頁的某個分頁裡，
+// 而最完整的那份帳本 BACKTEST.md 在 repo 根目錄，網站上根本看不到。這一頁只做一件事：
+// 把它們排成一張索引，每一列點了就到那一頁（有分頁的直接切到那個分頁）。
+//
+// 內容是手寫的靜態表，不讀任何資料檔，也不吃頂部的日期與範圍——所以 render() 讓它
+// 跳過「這個範圍這一天有沒有資料」那道檢查。
+//
+// ## BACKTEST.md 那張表要跟著帳本改
+//
+// 每一輪新的回測寫進 BACKTEST.md 時，這裡的 RESEARCH_LOG 要補一列（一句話＋最關鍵的
+// 那個數字）。數字一律照抄帳本，不在這裡重算、不四捨五入成更好看的樣子。
+//
+// ## 為什麼點連結會先寫 localStorage
+//
+// 獨立頁的頁內分頁（策略的「規則」、價值的「回測」）沒有網址，只記在各自的設定鍵裡。
+// 帶 tab 的那幾列點下去時先把那一頁的分頁鍵設好，開過去就直接是那個分頁。寫的都是
+// 設定型的鍵（跟使用者自己點那顆分頁鈕寫的是同一個值），不碰任何資料型的鍵。
+// --------------------------------------------------------------------------
+
+/** 獨立頁的分頁鍵（各頁 js 裡的 KEY_TAB／KEYS.view，值要是那一頁認得的選項） */
+const RESEARCH_TABS = {
+  strategyA: { 'stocktracker.strategytab': 'rules', 'stocktracker.strategywhich': 'a' },
+  strategyB: { 'stocktracker.strategytab': 'rules', 'stocktracker.strategywhich': 'b' },
+  strategyC: { 'stocktracker.strategytab': 'rules', 'stocktracker.strategywhich': 'c' },
+  strategyToday: { 'stocktracker.strategytab': 'today' },
+  valueBt: { 'stocktracker.valueview': 'backtest' },
+  valuePe: { 'stocktracker.valueview': 'pe' },
+  gooayeRules: { 'stocktracker.gooayetab': 'rules' },
+  gooayeMarket: { 'stocktracker.gooayetab': 'market' },
+  disposalRules: { 'stocktracker.disposaltab': 'rules' },
+  cycleSeason: { 'stocktracker.cycletab': 'season' },
+};
+
+/** 網站上看得到的研究：每一列一個去處 */
+const RESEARCH_PAGES = [
+  { label: '進榜後表現', href: '#/entry', where: '研究 → 進榜後表現',
+    say: '成交值新進前 200 之後怎麼走：隔日中位數約 0%、上漲約一半，進榜本身沒有預測力。' },
+  { label: 'RSI 回測', href: '#/rsi', where: '技術選股 → RSI（每個選項旁）',
+    say: '教科書的超買超賣在台股是反的：RSI 從 30 下回升，之後 20 日反而落後 0.96%（t −3.8）。' },
+  { label: '期貨籌碼 7 指標', href: 'futures.html', where: '盤勢 → 期貨籌碼（每張卡底下）',
+    say: '14 個候選裡 3 個兩段同向：外資期貨 20 日變化、外資選擇權多空、散戶多空比（反向）；都只管之後 1～5 天。' },
+  { label: '法人族群四象限', href: '#/instiflow', where: '盤勢 → 法人族群（最下面）',
+    say: '加碼 − 減碼 20 日只多 +0.26%，比來回成本 0.585% 還小：是描述圖，不是挑族群的訊號。' },
+  { label: '價值紀律回測', href: 'value.html', tab: 'valueBt', where: '價值紀律 → 回測',
+    say: '「成長消化得掉」6 個月贏市場中位 +2.89%（57% 的月份），2022 空頭也是正的。' },
+  { label: '三套策略回測', href: 'strategy.html', tab: 'strategyA', where: '三套策略 → 規則（三套各一份）',
+    say: '5 年回測、30 種挑股順序的範圍與輸的年份；實盤追蹤在「績效」。' },
+  { label: 'MK 規則判讀', href: 'gooaye.html', tab: 'gooayeRules', where: 'MK 規則 → 規則',
+    say: '他講過的每一條規則：成立、只在多頭、只能控風險、推翻。最強的是營收創高後的漂移（20 日 +2.98%、t 8.9）。' },
+  { label: '處置股回測', href: 'disposal.html', tab: 'disposalRules', where: '處置股 → 規則',
+    say: '抱滿處置期間，比近 10 日漲幅相近、沒被處置的股票多 +2.47%。' },
+  { label: '景氣月曆 walk-forward', href: 'cycle.html', tab: 'cycleSeason', where: '景氣循環 → 月曆（最上面）',
+    say: '固定的 1～12 月清單沒通過 walk-forward（買進 − 賣出每月 +0.73%、t 0.92），頁面照數字寫。' },
+];
+
+/*
+ * BACKTEST.md 各輪的一句話。v：ok 採用（規則或頁面在用）／ref 只當參考、部分成立／no 不成立。
+ * 依「採用 → 參考 → 不成立」分三段，段內新的在前。
+ */
+const RESEARCH_LOG = [
+  { d: '2026-11-14', v: 'ok', t: '處置期間（第三套）', href: 'strategy.html', tab: 'strategyC',
+    say: '前段 +192%、後段 +357%（0050 +52%／+128%），30 種挑股順序全部贏 0050；回落 −41%，對成本極敏感。' },
+  { d: '2026-11-14', v: 'ok', t: '好財報＋開高（第二套）', href: 'strategy.html', tab: 'strategyB',
+    say: '2023-03 起 +447%（0050 +270%），回落 −21%；只有一段可驗，2024 輸 0050 10 點。' },
+  { d: '2026-10-20', v: 'ok', t: '財報、自結與法說會', href: 'rev.html',
+    say: '全部公告減對照都歸零；只有「好財報＋開高」20 日 +3.09%，後來成了第二套。' },
+  { d: '2026-10-19', v: 'ok', t: '期貨籌碼的七個指標', href: 'futures.html',
+    say: '外資期貨 20 日變化（5 日 Q5−Q1 +0.86／+0.96 點）、外資選擇權、散戶多空比三個兩段同向；只管 1～5 天。' },
+  { d: '2026-10-19', v: 'ok', t: '處置股（事件研究）', href: 'disposal.html', tab: 'disposalRules',
+    say: '抱滿處置期間，減近 10 日漲幅相近的對照組 +2.47%；開盤就漲停的不算。' },
+  { d: '2026-10-18', v: 'ok', t: '動能＋營收創新高（第一套）', href: 'strategy.html', tab: 'strategyA',
+    say: '前段 +109%、後段 +232%（0050 +52%／+143%）；0050 跌破 120 日線停手。2024 輸 8 點。' },
+  { d: '2026-10-14', v: 'ok', t: 'RSI 是反轉還是動能', href: '#/rsi',
+    say: '教科書推翻：跌破 30、從 30 下回升都是弱勢延續（20 日 −0.84%～−0.96%）。頁面不寫超買超賣。' },
+  { d: '2026-10-11', v: 'ok', t: 'MK 的營收×股價假說', href: 'gooaye.html', tab: 'gooayeRules',
+    say: '營收創新高＋年增 >20%，次月 11 日才進場，20 日仍 +2.98%（t 8.9），2022 也是正的。' },
+  { d: '2026-10-05', v: 'ok', t: '5 年訊號總表', href: '#/sector',
+    say: '四段都站得住的只有官方產業動能（5 日最強 3 產業 − 最弱 3 產業 20 日 +0.66%、t 2.2）；投信方向、MACD、爆量、站上 MA20 從來沒效。' },
+  { d: '2026-10-05', v: 'ok', t: '價值頁（月頻）', href: 'value.html', tab: 'valueBt',
+    say: '「成長消化得掉」6 個月 +2.89%、12 個月 +4.24%（贏市場 57%），2022 空頭 +2.63%。' },
+
+  { d: '2026-12-19', v: 'ref', t: '價值「便宜」剔掉獲利高峰股', href: 'value.html', tab: 'valuePe',
+    say: '便宜裡的高峰股 6 個月驗證期 −2.0、贏 45%；「相對便宜」比「便宜」可靠（+2.2／55%）。規則不改，只在本益比分頁標示。' },
+  { d: '2026-12-19', v: 'ref', t: '正常化本益比', href: 'value.html', tab: 'valuePe',
+    say: '表面本益比低但獲利在高峰的，12 個月 −5.7 → −11.7 點（贏 40% → 32%）；「兩把尺都便宜」不穩定，1 個月內看不出。' },
+  { d: '2026-11-17', v: 'ref', t: 'VIX 當大盤進場依據',
+    say: '恐慌時買只在 VIX ≥40 或台股已跌兩成時成立（一年後 10 次全漲、平均 +31.6%）；對波段沒用，當開關也沒比較好。' },
+  { d: '2026-11-14', v: 'ref', t: '純動能拉到 17 年',
+    say: '用漲幅排名的都弱；「離一年高點近」17 年三段都成立，但單獨做只跟 0050 差不多。' },
+  { d: '2026-11-14', v: 'ref', t: '隔夜效應',
+    say: '漲幅幾乎全在隔夜，現象很穩；但收盤買、期貨抱隔夜、隔天開盤賣，每一種用法都卡在成本或買不到。' },
+  { d: '2026-11-14', v: 'ref', t: '模型自己找（90 個特徵）',
+    say: '排序在樣本外兩段都成立，但做成組合只跟 0050 打平、回落更大；它學到的就是前三套。' },
+  { d: '2026-10-21', v: 'ref', t: '內部人申報轉讓',
+    say: '申報後 20 日少 0.73%（t −2.9），主要是董事、大股東本人；當「手上有就多留意」可以，不夠拿來放空。' },
+  { d: '2026-10-19', v: 'ref', t: '台指期法人未平倉當開關', href: 'strategy.html', tab: 'strategyToday',
+    say: '比「0050 跌破 120 日線」差，開關不換；三套策略「今天」的多空卡下面列作短線參考。' },
+  { d: '2026-10-19', v: 'ref', t: '大盤兩條均線當多空開關',
+    say: '20 日線、100 日線、兩條都破都沒比 120 日線好（後段：120 日線 +231%、20 日線 +146%），不換。' },
+  { d: '2026-10-18', v: 'ref', t: 'MK 的大盤規則（2000 起）', href: 'gooaye.html', tab: 'gooayeMarket',
+    say: '跌破季線出場：最大回落 −58% 降到 −26.5%，但年化 +8.98% → +7.72%。管風險，不是賺更多。' },
+  { d: '2026-10-15', v: 'ref', t: '族群法人資金四象限', href: '#/instiflow',
+    say: '加碼 − 減碼 20 日 +0.26%（t 2.4），比來回成本小；「剛進加碼」反而較差。描述圖，不是訊號。' },
+  { d: '2026-10-05', v: 'ref', t: '景氣頁：月曆與循環位置', href: 'cycle.html', tab: 'cycleSeason',
+    say: '固定月曆不成立（+0.73%／月、t 0.92）；依營收循環位置換（轉正 − 退潮）3 個月 +4.01%（t 6.1）成立，還沒做成頁面。' },
+
+  { d: '2026-11-17', v: 'no', t: '收縮後帶量突破',
+    say: '有效的只是「強勢股創高」那一層；三段收縮、量縮、帶量突破在 17 年裡沒有多篩出東西。' },
+  { d: '2026-11-14', v: 'no', t: '找第四套（四個方向）',
+    say: '全部重大訊息 44 類、新掛牌、日曆效應、正 2 均線開關，沒有一個能當買進策略。' },
+  { d: '2026-10-19', v: 'no', t: '低位階放量',
+    say: '常見的「抓起漲點」：隔日超額 −0.22%、只有 38% 贏，抱 5～20 日也沒有。' },
+];
+
+const RESEARCH_VERDICT = {
+  ok: { label: '採用', head: '採用：規則或頁面在用' },
+  ref: { label: '參考', head: '只當參考，或部分成立' },
+  no: { label: '不成立', head: '不成立' },
+};
+
+/** 一列的連結：帶 tab 的寫進 data-tab，點的時候先設好那一頁的分頁鍵 */
+const researchLink = (r, text) => `<a class="accent research-go" href="${esc(r.href)}"${r.tab ? ` data-tab="${esc(r.tab)}"` : ''}>${esc(text)}</a>`;
+
+function renderResearch(view) {
+  const pages = RESEARCH_PAGES.map((r) => `<li class="research-item">
+      <div class="research-item__head">${researchLink(r, `${r.label} →`)}<small>${esc(r.where)}</small></div>
+      <p>${esc(r.say)}</p></li>`).join('');
+
+  const log = ['ok', 'ref', 'no'].map((v) => {
+    const rows = RESEARCH_LOG.filter((r) => r.v === v);
+    return `<h3 class="research-sub">${esc(RESEARCH_VERDICT[v].head)} <small>${rows.length} 輪</small></h3>
+      <ul class="research-list">${rows.map((r) => `<li class="research-item">
+        <div class="research-item__head"><span class="research-tag is-${v}">${esc(RESEARCH_VERDICT[v].label)}</span>
+          <b>${esc(r.t)}</b><small>${esc(r.d)}</small></div>
+        <p>${esc(r.say)}</p>
+        <p class="research-item__go">${r.href ? researchLink(r, '網站上看 →') : '<span>只在 BACKTEST.md</span>'}</p></li>`).join('')}</ul>`;
+  }).join('');
+
+  view.innerHTML = `
+    <section class="card takeaway">
+      <h2>研究 <small>歷史上這件事之後怎麼樣</small></h2>
+      <p class="lede">這一組都是<b>回測過的結論</b>，不是今天的名單。照每一頁挑出來的股票，之後真的比較會漲嗎？
+        多數答案是「沒有」或「只在多頭」，站得住的那幾條才變成三套策略與各頁的規則。</p>
+      <p class="note">不吃頂部的日期與範圍選單：這裡講的是整段歷史，不是某一天。</p>
+    </section>
+    <section class="card">
+      <h2>網站上的研究 <small>點了到那一頁</small></h2>
+      <ul class="research-list">${pages}</ul>
+    </section>
+    <section class="card">
+      <h2>回測帳本 <small>BACKTEST.md 各輪的一句話</small></h2>
+      <p class="note">數字照抄帳本：報酬多半是減同群對照之後的超額、隔天開盤進場；策略那幾列是整個組合、扣過成本。
+        完整的做法、對照組、分段與限制在 repo 根目錄的 <code>BACKTEST.md</code>（不在網站上）。</p>
+      ${log}
+    </section>`;
+
+  // 點連結前把那一頁的分頁鍵設好；綁在這次畫出來的節點上，重畫時跟著換掉，不會疊
+  view.querySelectorAll('a[data-tab]').forEach((a) => a.addEventListener('click', () => {
+    const keys = RESEARCH_TABS[a.dataset.tab] || {};
+    try {
+      Object.entries(keys).forEach(([k, v]) => localStorage.setItem(k, v));
+    } catch (err) {
+      /* 記不住就停在那一頁上次的分頁，連結照樣能去 */
+    }
+  }));
+}
+
+// --------------------------------------------------------------------------
 // 分頁：週月（週與月的累計維度）
 //
 // 全站其他頁的維度都是「日」：今天誰在榜上、今天誰買最多。但「這一週誰最熱」
@@ -1517,7 +1688,7 @@ async function renderPeriod(view) {
         成交值），一整年一個檔，個股頁本來就在用、已經有快取。不用每日檔是因為一個月要
         抓二十幾個。</p>
       <p class="note">成交值大不等於漲。這三張榜講的都是<b>量</b>，不是價 ——
-        量能集中的那幾檔裡，漲的跌的都有。要看價，去個股頁或「後續」頁。</p>
+        量能集中的那幾檔裡，漲的跌的都有。要看價，去個股頁，或「策略 → 研究」裡的<a class="linky" href="#/entry">進榜後表現</a>。</p>
     </section>`;
 }
 
@@ -3704,7 +3875,7 @@ async function renderWatchGrid(view) {
   });
   const codes = [...new Set([...state.watch, ...heldBy.keys()])];
   if (!codes.length) {
-    view.innerHTML = `<p class="hint">還沒有自選股或持股。在排行榜或個股頁點「☆ 自選」，或在<a class="linky" href="rule.html">紀律頁</a>加入持股，
+    view.innerHTML = `<p class="hint">還沒有自選股或持股。在排行榜或個股頁點「☆ 自選」，或在<a class="linky" href="rule.html">趨勢紀律</a>頁加入持股，
       這裡就會一頁排滿它們的走勢。</p>`;
     return;
   }
@@ -3745,8 +3916,8 @@ async function renderWatchGrid(view) {
         </a>`).join('')}</div>
       <p class="note">漲跌是期間第一天收盤到 ${state.date} 收盤。單日跳空超過漲跌停的（分割、減資）接起來算，除息沒有還原。
         虛線是期間第一天的收盤。</p>
-      <p class="note">左邊有一條藍線、標著「持股」的是<a class="linky" href="rule.html">紀律頁</a>「我的持股」裡的股票，
-        出場線的判定在紀律頁與各檔的個股頁。自選與持股是兩份清單，這裡只是一起顯示——在這裡看不會搬動或刪掉任何一份。</p>
+      <p class="note">左邊有一條藍線、標著「持股」的是<a class="linky" href="rule.html">趨勢紀律</a>頁「我的持股」裡的股票，
+        出場線的判定在趨勢紀律頁與各檔的個股頁。自選與持股是兩份清單，這裡只是一起顯示——在這裡看不會搬動或刪掉任何一份。</p>
       ${none.length ? `<p class="note">沒有 K 線資料：${none.map(esc).join('、')}</p>` : ''}
     </section>`;
 }
@@ -3841,21 +4012,21 @@ function stockBadges({ code, date, events, disposal, strat, instiTag, revenue, b
   const out = [];
   held.forEach((p) => {
     const school = StockJudge.trend.SCHOOLS[p.school];
-    out.push({ label: `我的持股・${school ? school.label : p.school}`, tone: 'accent', title: '紀律頁「我的持股」裡有這一檔' });
+    out.push({ label: `我的持股・${school ? school.label : p.school}`, tone: 'accent', title: '趨勢紀律頁「我的持股」裡有這一檔' });
   });
   const inDisp = events.periods.find((p) => p.from <= date && date <= p.to);
   if (inDisp) out.push({ label: `處置中（到 ${inDisp.to.slice(5)}）`, tone: 'warn', title: inDisp.label });
   if (disposal && disposal.asof === date) {
     const next = (disposal.today || []).find((r) => r.c === code);
-    if (next) out.push({ label: `明天起處置（${next.from.slice(5)}～${next.to.slice(5)}）`, tone: 'warn', title: '處置頁「今天公告」的名單' });
+    if (next) out.push({ label: `明天起處置（${next.from.slice(5)}～${next.to.slice(5)}）`, tone: 'warn', title: '處置股頁「今天公告」的名單' });
   }
   if (strat && strat.d === date) {
     [['a', strat], ['b', strat.b], ['c', strat.c]].forEach(([key, st]) => {
       if (!st) return;
       if (((st.live && st.live.holdings) || []).some((h) => h.c === code)) {
-        out.push({ label: `策略持股中・${STRATEGY_NAMES[key]}`, tone: 'accent', title: '策略頁實際的持股' });
+        out.push({ label: `策略持股中・${STRATEGY_NAMES[key]}`, tone: 'accent', title: '三套策略頁實際的持股' });
       } else if ((st.signals || []).some((r) => r.c === code && r.buy)) {
-        out.push({ label: `策略明天買進・${STRATEGY_NAMES[key]}`, tone: 'accent', title: '策略頁明天的買進名單' });
+        out.push({ label: `策略明天買進・${STRATEGY_NAMES[key]}`, tone: 'accent', title: '三套策略頁明天的買進名單' });
       }
     });
   }
@@ -3964,7 +4135,7 @@ async function stockJudgeHtml(code, bars, held) {
   // ---- 趨勢紀律 ----
   let trendBody;
   if (!rule) {
-    trendBody = '<p class="hint">紀律頁的資料（rule.json）載不到。</p>';
+    trendBody = '<p class="hint">趨勢紀律頁的資料（rule.json）載不到。</p>';
   } else {
     const row = rule.stocks[code] || null;
     const lv = J.trend.taiexLevel(rule.taiex && rule.taiex.c);
@@ -4053,7 +4224,7 @@ async function stockJudgeHtml(code, bars, held) {
   }
 
   const latest = [rule && rule.date, value && value.asof, gy && gy.d].filter(Boolean).sort().pop();
-  return `<div class="judge-row"><h3>趨勢紀律 <a class="linky" href="rule.html">紀律頁 ↗</a></h3>${trendBody}</div>
+  return `<div class="judge-row"><h3>趨勢紀律 <a class="linky" href="rule.html">趨勢紀律頁 ↗</a></h3>${trendBody}</div>
     <div class="judge-row"><h3>價值紀律 <a class="linky" href="value.html?q=${esc(code)}">估值卡 ↗</a></h3>${valueBody}</div>
     <div class="judge-row"><h3>MK 七步 <a class="linky" href="gooaye.html?q=${esc(code)}">MK 頁 ↗</a></h3>${mkBody}</div>
     ${latest && latest !== state.date ? `<p class="note">判定一律用各頁最新一天（${esc(latest)}）的資料，
@@ -4083,7 +4254,7 @@ function stockEventsCard(events, code, disposal) {
       ${rows.length > LIMIT ? `<p class="note">只列最近 ${LIMIT} 筆，更早的在 K 線上的記號。</p>` : ''}`
     : '<p class="hint">近一年沒有除權息、處置或策略進出的紀錄。</p>'}
     <p class="note">這幾件事也標在走勢的 K 線上（<b>息</b>、<b>處</b>、<b>買／賣</b>）。
-      營收公布與財報、法說在<a class="linky" href="rev.html">營收頁</a>。</p>
+      營收公布與財報、法說在<a class="linky" href="rev.html">營收與財報</a>頁。</p>
   </section>`;
 }
 
@@ -4254,7 +4425,7 @@ async function renderStock(view, code) {
         ${instiTagChip(instiTag)}</h2>
       ${instiTag ? `<p class="note">${esc(state.date)} 這一天是
         <b>${esc(INSTI_TAGS[instiTag].label)}</b>：${esc(INSTI_TAGS[instiTag].say)}，
-        兩邊各自都達 ${state.instiMin} 億（門檻在「法人」頁可以改）。</p>` : ''}
+        兩邊各自都達 ${state.instiMin} 億（門檻在法人買賣超的「土洋同買／對作」可以改）。</p>` : ''}
       ${insti.length ? `
       <div class="stat-grid">
         <div class="stat"><b class="${trend(instiTotals.fo)}">${signedOku(instiTotals.fo)}</b><span>外資區間累計</span></div>
@@ -4302,7 +4473,7 @@ async function renderStock(view, code) {
         <p class="note">▲ 是樞紐高點、▼ 是樞紐低點，兩者都要等 ${structK} 個交易日後才確認得了，
           所以最右邊那 ${structK} 根一定還沒有標記。橘色虛線是目前這次${structNow && structNow.dir < 0 ? '破位' : '突破'}
           被${structNow && structNow.dir < 0 ? '跌破' : '踩過去'}的那個價位。
-          <a class="linky" href="#/structure/${esc(code)}">結構頁 →</a></p>`
+          <a class="linky" href="#/structure/${esc(code)}">突破回踩頁 →</a></p>`
         : '<p class="hint">這一段期間沒有四價資料，畫不出 K 線。</p>'}
     </section>` : ''}
     ${stockEventsCard(events, code, disposal)}
@@ -5874,7 +6045,7 @@ async function renderInstiRank(view) {
         不受排序影響。` : '權值股的力道常常只有一、兩倍：金額很大，但那是它的日常。'}</p>`}
       ${win === 'd' ? '' : `<p class="note">累計金額是逐日「買賣超股數 × <b>當日</b>收盤價」相加的，不是用最後一天
         的價格回推 —— 一段 ${win} 天的期間裡股價本來就在動，用同一個價格乘完會算錯。
-        期間漲跌的基準是窗口第一天的<b>前一個交易日</b>收盤，與「連買」頁同一個慣例。
+        期間漲跌的基準是窗口第一天的<b>前一個交易日</b>收盤，與「連買連賣」同一個慣例。
         ${shortfall ? `<b>這一天的窗口湊不滿</b>：本站的法人資料從 ${esc(index.first)} 開始，
         往前只接得到 ${span} 個交易日，所以這是 ${span} 日的累計、不是 ${win} 日的。` : ''}</p>`}
       <p class="note">四張榜都依<b>${sort === 'force' ? '力道' : '估算金額'}</b>排序。逆勢那兩張不是另外挑出來的股票，而是上面那兩張
@@ -5898,15 +6069,15 @@ async function renderInstiRank(view) {
       `${state.date} 沒有任何一檔${name}${winName}賣超而股價${win === 'd' ? '收紅' : '上漲'}`)}
     <section class="card">
       <h2>這一頁在講什麼 <small>以及不能拿它講什麼</small></h2>
-      <p class="note">法人頁問的是「外資與投信有沒有站在同一邊」，這一頁問的是<b>單邊的大小</b>：
+      <p class="note">「土洋同買／對作」問的是「外資與投信有沒有站在同一邊」，這一頁問的是<b>單邊的大小</b>：
         ${esc(name)}買最多、賣最多的是哪幾檔。上面兩排 pill 是兩個各自獨立的軸 ——
         第一排選<b>看哪一邊</b>（「三大法人」是三邊相加，市場上引用的那個口徑），
         第二排選<b>看多長的期間</b>。</p>
       <p class="note"><b>累計買超不是連續買超。</b>這一頁的 5 日／20 日問的是「總共買了多少」，
-        中間翻不翻向不管；「連買」頁問的是「有沒有一路買下去」，中間一翻就斷。一檔可以在
-        20 個交易日裡累計買超 50 億、而中間有 8 天是賣的 —— 連買頁看不到它，這裡看得到；
-        反過來一檔連買 12 天但每天只有幾千萬，連買頁排在最前面，這裡排不進去。兩張榜挑出來的
-        是不同的股票，所以兩頁並存。</p>
+        中間翻不翻向不管；「連買連賣」問的是「有沒有一路買下去」，中間一翻就斷。一檔可以在
+        20 個交易日裡累計買超 50 億、而中間有 8 天是賣的 —— 連買連賣看不到它，這裡看得到；
+        反過來一檔連買 12 天但每天只有幾千萬，連買連賣排在最前面，這裡排不進去。兩張榜挑出來的
+        是不同的股票，所以上面那排把兩張榜並列。</p>
       <p class="note"><b>單純的買超排行前幾名幾乎天天是同一批權值股</b> —— 台積電買超 0.3% 的量
         就比一檔中型股整天的成交值還大。所以當日那個期間，每一列的最後擺了「佔成交值」＝
         這一邊的買賣超 ÷ 當日成交值：權值股常常不到 1%，中小型股可以到十幾趴。
@@ -5950,8 +6121,8 @@ async function renderInstiRank(view) {
       <p class="note">逆勢買超不等於低接、也不等於看多：被動的指數調整、ETF 的成分股換股與避險
         部位照樣會撞上大盤下殺的那一天，它們在這張榜上與真的在建倉的錢長得一模一樣。
         這張榜排除掉的只是最無聊的那個解釋（因為在漲所以有人追），<b>不是替你做判斷</b>。
-        要看一筆買盤有沒有持續性，去「連買」頁；要看外資與投信有沒有同時站在同一邊，
-        去「法人」頁。</p>
+        要看一筆買盤有沒有持續性，切到上面的「連買連賣」；要看外資與投信有沒有同時站在同一邊，
+        切到「土洋同買／對作」。</p>
     </section>`;
 }
 
@@ -5963,7 +6134,7 @@ async function renderInstiRank(view) {
 // 單日的買超很容易是別的東西：ETF 調整成分、指數換股、避險部位、除息前後的調節，
 // 一天就結束。連續買超要的是「每一個交易日都站在同一邊」——一筆被動的調整不會
 // 連著十天做同一件事，但一個真的在建倉（或減碼）的決定會。所以天數是這一頁的主軸，
-// 排序也以它為先：金額大的單日買超在法人頁看得到，這裡要挑出來的是持續性。
+// 排序也以它為先：金額大的單日買超在「排行」看得到，這裡要挑出來的是持續性。
 //
 // 兩個門檻各自解決一個問題：
 //   - **天數**（3／5／8／12）決定「多久才算持續」。三天是最低的門檻，兩天在一天的
@@ -6186,10 +6357,10 @@ async function renderInstiRun(view) {
       `${state.date} 沒有任何一檔外資連續賣超 ${n} 天以上${floor ? `、且累計達 ${floor} 億` : ''}`)}
     <section class="card">
       <h2>這一頁在講什麼 <small>以及不能拿它講什麼</small></h2>
-      <p class="note">法人頁看的是一天，這一頁看的是<b>同一個方向撐了幾天</b>。單日的買超很容易是
+      <p class="note">「排行」與「土洋同買／對作」看的是一天，這一頁看的是<b>同一個方向撐了幾天</b>。單日的買超很容易是
         別的東西 —— ETF 調整成分、指數換股、避險部位、除息前後的調節，一天就結束。
         一筆被動的調整不會連著十天做同一件事，但一個真的在建倉（或減碼）的決定會。
-        所以這兩張榜以<b>天數</b>排序，同天數才比累計金額：金額大的單日買超在法人頁看得到，
+        所以這兩張榜以<b>天數</b>排序，同天數才比累計金額：金額大的單日買超在「排行」看得到，
         這裡要挑的是持續性。</p>
       <p class="note"><b>連續買超不等於會漲。</b>每一列都帶「期間漲跌」就是為了這件事 ——
         兩邊都常見：外資連賣二十幾天而股價還在漲的有、連買十幾天而股價原地不動的也有。
@@ -6200,7 +6371,7 @@ async function renderInstiRun(view) {
         價格回推 —— 一段連買十幾天的期間裡股價本來就在動，用同一個價格乘完會算錯。
         累計張數則是純粹的股數相加，不受價格影響，兩格並排就看得出這段期間的均價落在哪。</p>
       <p class="note">「外資」含外資自營商，與市場上引用的口徑一致。連續天數只算外資 ——
-        投信與自營商的每日資料同樣在法人頁上，但這一頁要回答的是「外資有沒有一路買下去」，
+        投信與自營商的每日資料在「排行」切「投信」「自營」看，但這一頁要回答的是「外資有沒有一路買下去」，
         三邊都排出來只會讓人一次看三張榜、一張也讀不完。</p>
     </section>`;
 }
@@ -6473,8 +6644,8 @@ async function renderRadar(view) {
        最後一格掉到 0 的那一條就是最嚴的那一條。`)}
     <section class="card">
       <h2>這一頁在講什麼 <small>以及不能拿它講什麼</small></h2>
-      <p class="note">前面幾頁各自是一張排行榜：買超頁問「誰買最多」、連買頁問「誰買最久」、
-        法人頁問「外資與投信同不同邊」。每一張都只排一個維度，而真正想問的往往是<b>交集</b>。
+      <p class="note">法人買賣超那三張各自是一張排行榜：「排行」問「誰買最多」、「連買連賣」問「誰買最久」、
+        「土洋同買／對作」問「外資與投信同不同邊」。每一張都只排一個維度，而真正想問的往往是<b>交集</b>。
         這一頁因此不是排行榜而是<b>篩選器</b> —— 它輸出的是一個集合，不是一個名次
         （列出來的順序只是為了好讀，依三大法人合計金額排）。</p>
       <p class="note"><b>歷史回看就是把頂部的日期往回挪。</b>這一頁一天要吃五份衍生檔
@@ -7257,7 +7428,7 @@ async function renderFlow(view) {
         座標軸取第 85 百分位當上限，超出範圍的族群貼在邊緣（真實數字在長按／滑過的提示裡）。
         ${fresh.length ? `新進榜的 ${fresh.map((g) => esc(g.name)).join('、')}沒有比較基準，不在圖上。` : ''}</p>
       <p class="note">${groupingNote(mode, topStocks.length, ungrouped)}
-        要看每一族的細項與成分股，切到「族群」分頁。</p>
+        要看每一族的細項與成分股，切到「族群資金」的「表格」。</p>
     </section>
 `;
 
@@ -9050,6 +9221,9 @@ const FAMILIES = [
   { label: '技術選股', items: [
     { v: 'combo', label: '組合條件' }, { v: 'burst', label: '爆量' }, { v: 'ma', label: '均線' },
     { v: 'macd', label: 'MACD' }, { v: 'rsi', label: 'RSI' }] },
+  // 研究：索引頁與唯一一份整頁的研究（進榜後表現）。其他研究在各自的頁裡，從索引點過去
+  { label: '研究', items: [
+    { v: 'research', label: '索引' }, { v: 'entry', label: '進榜後表現' }] },
 ];
 
 /*
@@ -9311,9 +9485,12 @@ async function render() {
   state.csv = null;
 
   try {
-    // 某個範圍在某一天沒有資料時，直接講清楚，不要讓它變成一則 404 載入失敗
-    if (!hasScopeData(state.date)) {
+    // 某個範圍在某一天沒有資料時，直接講清楚，不要讓它變成一則 404 載入失敗。
+    // 研究頁是手寫的靜態索引、不吃日期與範圍，不擋。
+    if (route.view !== 'research' && !hasScopeData(state.date)) {
       view.innerHTML = `<p class="hint">${scopeLabel()}在 ${state.date} 沒有資料。<br>請改選其他日期或範圍。</p>`;
+      // 被合併的頁（異動、連買連賣…）這條路也要有頂上的切換列，不然沒資料的日子就切不回同一家的其他頁
+      familyBar(view, route.view);
       paintChrome();
       return;
     }
@@ -9325,6 +9502,7 @@ async function render() {
     else if (route.view === 'streak') await renderStreak(view);
     else if (route.view === 'moves') await renderMoves(view);
     else if (route.view === 'entry') await renderEntry(view);
+    else if (route.view === 'research') renderResearch(view);
     else if (route.view === 'period') await renderPeriod(view);
     else if (route.view === 'burst') await renderBurst(view);
     else if (route.view === 'ma') await renderMa(view);

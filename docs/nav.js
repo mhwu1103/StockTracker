@@ -58,14 +58,14 @@ window.StockNav = (function () {
     // 趨勢紀律（跌破均線就走）與價值紀律（跌下來、本益比回到自己的低檔就撿），擺在同一組，
     // 是要人先決定一筆錢屬於哪一派再照那一派做。
     //
-    // 「研究」暫時指向進榜後表現（#/entry）——那是目前唯一一份「研究結論」型的頁面，
-    // 之後有研究索引頁再換掉這一項的 v，群組與標籤不用動。
+    // 「研究」是索引頁（#/research）：進榜後表現、RSI 回測、期貨七指標、價值與策略的回測、
+    // BACKTEST.md 各輪的結論，一列一個去處。進榜後表現（#/entry）併在它底下，見 ALIAS。
     { key: 'strategy', label: '策略', views: [
       { v: 'strategy', label: '三套策略', href: 'strategy.html' },
       { v: 'rule', label: '趨勢紀律', href: 'rule.html' },
       { v: 'value', label: '價值紀律', href: 'value.html' },
       { v: 'gooaye', label: 'MK 規則', href: 'gooaye.html' },
-      { v: 'entry', label: '研究' }] },
+      { v: 'research', label: '研究' }] },
     { key: 'world', label: '國際', views: [
       { v: 'cross', label: '四市題材', href: 'cross.html' },
       { v: 'us', label: '美股', href: 'us.html' },
@@ -85,6 +85,7 @@ window.StockNav = (function () {
     insti: 'instirank', instirun: 'instirank',
     flow: 'sector',
     burst: 'combo', ma: 'combo', macd: 'combo', rsi: 'combo',
+    entry: 'research',
   };
   const navItemOf = (view) => ALIAS[view] || view;
 
@@ -136,6 +137,7 @@ window.StockNav = (function () {
     const group = groupOf(view);
     const item = navItemOf(view);
     const here = group.views.find((t) => t.v === item);
+    paintGroupName(group);
 
     const remembered = standalone ? (here && here.href) : (location.hash || `#/${here ? here.v : group.views[0].v}`);
     if (remembered) {
@@ -199,17 +201,42 @@ window.StockNav = (function () {
   }
 
   /*
+   * ## 手機頁首：群組名稱取代站名
+   *
+   * 390 寬的頁首以前擠了站名、範圍、日期、主題切換，站名被截成「台股…」——截掉的字沒有
+   * 資訊，留下的兩個字也沒有。手機上改成只寫所在的群組（「選股」「策略」），h1 由 CSS
+   * 藏起來；電腦與平板照舊是 h1。群組名跟著 paintNav 換，SPA 換頁時也會更新。
+   */
+  function paintGroupName(group) {
+    const top = document.querySelector('.app-bar__top');
+    if (!top) return;
+    let el = top.querySelector('.app-bar__group');
+    if (!el) {
+      el = document.createElement('span');
+      el.className = 'app-bar__group';
+      top.insertBefore(el, top.firstChild);
+    }
+    el.textContent = group.label;
+  }
+
+  /*
    * ## 手機分頁列的「右邊還有」提示
    *
    * 分頁列放不下時是整排橫捲，但捲軸是藏起來的，擠出畫面的那幾項等於不存在（以前「環境」
    * 群組的「觀點」就是這樣消失的）。放得下就什麼都不加；放不下且還沒捲到底，右緣淡出。
    */
-  function paintFade() {
+  function paintFade(reveal = true) {
     const el = document.querySelector('.subtabs');
     if (!el) return;
-    revealActive(el);
+    // 只在畫導覽、換段、改視窗大小時把選中的那一項捲進來；使用者自己捲的時候不拉回去——
+    // 以前捲動也會叫這裡，矮視窗的側欄一捲離「成交值排行」就被彈回頂端，底下的處置股永遠點不到
+    if (reveal) revealActive(el);
     const more = el.scrollWidth - el.clientWidth - el.scrollLeft > 2;
     el.classList.toggle('has-more', more);
+    // 電腦側欄是直的：矮視窗（1280×700）放不下選股九項加三個小標題，最後一項被切在底下。
+    // 還沒捲到底就讓底緣淡出（CSS 只在桌面版吃這個 class）
+    const below = el.scrollHeight - el.clientHeight - el.scrollTop > 2;
+    el.classList.toggle('has-more-y', below);
   }
 
   /*
@@ -225,15 +252,19 @@ window.StockNav = (function () {
     if (!r.width || !c.width) return;
     if (r.right > c.right) el.scrollLeft += r.right - c.right + 24;
     else if (r.left < c.left) el.scrollLeft -= c.left - r.left + 24;
-    if (r.bottom > c.bottom) el.scrollTop += r.bottom - c.bottom + 12;
+    // 往下多捲 48px：底緣有淡出提示（has-more-y），選中的那一項不能剛好停在淡出的那一段裡
+    if (r.bottom > c.bottom - 44) el.scrollTop += r.bottom - c.bottom + 48;
     else if (r.top < c.top) el.scrollTop -= c.top - r.top + 12;
   }
 
   {
     const el = document.querySelector('.subtabs');
     if (el) {
-      el.addEventListener('scroll', paintFade, { passive: true });
-      window.addEventListener('resize', paintFade);
+      el.addEventListener('scroll', () => paintFade(false), { passive: true });
+      window.addEventListener('resize', () => paintFade());
+      // 側欄的高度不只跟著視窗變：頁首的資料日那一行、頁尾載入後換行，分頁列都會被擠矮，
+      // 選中的那一項就掉到底下看不到。量分頁列自己的大小，變了就再捲一次、重算提示
+      if (window.ResizeObserver) new ResizeObserver(() => paintFade()).observe(el);
       // 段落鈕：只換展開哪一段，不換頁
       el.addEventListener('click', (e) => {
         const btn = e.target.closest('[data-open-sec]');
@@ -274,14 +305,17 @@ window.StockNav = (function () {
   const SEARCH_MAX = 8;
   let names = null;       // [[代號, 名稱], ...]
   let loading = null;
+  // 名單讀不到（離線、industry.json 壞了）。不標的話清單會一直寫「載入中…」，看起來像當掉；
+  // 標了就改說讀不到、照樣讓人輸入代號按 Enter 前往。下次聚焦會再試一次。
+  let failed = false;
 
   function loadNames() {
     if (names) return Promise.resolve(names);
     if (!loading) {
       loading = fetch('data/industry.json')
         .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
-        .then((d) => { names = Object.entries((d && d.names) || {}); return names; })
-        .catch(() => { loading = null; names = null; return []; });
+        .then((d) => { names = Object.entries((d && d.names) || {}); failed = false; return names; })
+        .catch(() => { loading = null; names = null; failed = true; return []; });
     }
     return loading;
   }
@@ -340,13 +374,16 @@ window.StockNav = (function () {
       input.setAttribute('aria-expanded', 'false');
       return;
     }
+    const code = /^[0-9A-Za-z]{4,6}$/.test(q);
     list.innerHTML = !names
-      ? '<li class="nav-search__note">名單載入中…</li>'
+      ? `<li class="nav-search__note">${failed
+        ? `名單載入失敗，${code ? '按 Enter 直接開這個代號' : '可以直接輸入代號（例如 2330）按 Enter 前往'}`
+        : '名單載入中…'}</li>`
       : hits.length
         ? hits.map((h, i) => `<li role="option" id="nav-search-${i}" aria-selected="${i === pick}"`
           + ` class="${i === pick ? 'is-pick' : ''}" data-code="${esc(h.code)}">`
           + `<b>${esc(h.code)}</b> ${esc(h.name)}</li>`).join('')
-        : `<li class="nav-search__note">找不到「${esc(q)}」${/^[0-9A-Za-z]{4,6}$/.test(q) ? '，按 Enter 直接開這個代號' : ''}</li>`;
+        : `<li class="nav-search__note">找不到「${esc(q)}」${code ? '，按 Enter 直接開這個代號' : ''}</li>`;
     list.hidden = false;
     input.setAttribute('aria-expanded', 'true');
     if (pick >= 0) input.setAttribute('aria-activedescendant', `nav-search-${pick}`);
@@ -441,6 +478,96 @@ window.StockNav = (function () {
     btn.innerHTML = SEARCH_ICON;
     btn.addEventListener('click', openSearch);
     barTop.appendChild(btn);
+    mountMore(barTop);
+  }
+
+  /*
+   * ## 手機頁首的「⋯」選單：主題切換與範圍
+   *
+   * 手機頁首只留群組名、日期與搜尋，主題撥桿與範圍選單（index.html 才有）由 CSS 在窄螢幕藏起來，
+   * 改從這顆「⋯」打開。選單裡**不搬原本的元件**：
+   *
+   * - 範圍：#scope-select 的 change 事件是 app.js 綁的（存 localStorage、重畫），選項也是它填的。
+   *   這裡放一個代理選單，打開時照抄選項與目前值；選了就把值寫回 #scope-select、
+   *   對它發一個 change——走的是原本那一條路，app.js 一行不用改。
+   * - 主題：theme.js 的撥桿在 DOMContentLoaded 才掛到 .app-bar__top（比這支晚），
+   *   這裡直接叫 StockTheme.toggle()，同一個 set() 路徑，撥桿的外觀它自己會跟著更新。
+   *
+   * 電腦與平板（≥768px）這顆按鈕與選單都藏起來，頁首長得跟以前一樣。
+   */
+  function mountMore(top) {
+    const bar = top.parentNode;
+    const more = document.createElement('button');
+    more.type = 'button';
+    more.className = 'app-more-btn';
+    more.setAttribute('aria-label', '更多設定');
+    more.setAttribute('aria-haspopup', 'true');
+    more.setAttribute('aria-expanded', 'false');
+    more.setAttribute('aria-controls', 'app-more');
+    more.title = '主題與範圍';
+    more.innerHTML = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="currentColor">'
+      + '<circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>';
+    top.appendChild(more);
+
+    const scope = document.getElementById('scope-select');
+    const menu = document.createElement('div');
+    menu.className = 'app-more';
+    menu.id = 'app-more';
+    menu.hidden = true;
+    menu.innerHTML = `<p class="app-more__site">台股儀表板</p>
+      <button type="button" class="app-more__row" data-more="theme" role="switch" aria-checked="false">
+        <span>暗色模式</span><b class="app-more__val"></b></button>
+      ${scope ? `<label class="app-more__row"><span>${esc(scope.getAttribute('aria-label') || '範圍')}</span>
+        <select class="app-more__scope"></select></label>` : ''}`;
+    bar.appendChild(menu);
+
+    const themeRow = menu.querySelector('[data-more="theme"]');
+    const proxy = menu.querySelector('.app-more__scope');
+
+    const paintMenu = () => {
+      const dark = window.StockTheme ? window.StockTheme.get() === 'dark' : false;
+      themeRow.setAttribute('aria-checked', String(dark));
+      themeRow.querySelector('.app-more__val').textContent = dark ? '開' : '關';
+      if (proxy && scope) {
+        proxy.innerHTML = scope.innerHTML;
+        proxy.value = scope.value;
+      }
+    };
+
+    const close = () => {
+      menu.hidden = true;
+      more.setAttribute('aria-expanded', 'false');
+    };
+    const open = () => {
+      paintMenu();
+      menu.hidden = false;
+      more.setAttribute('aria-expanded', 'true');
+    };
+
+    more.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (menu.hidden) open();
+      else close();
+    });
+    themeRow.addEventListener('click', () => {
+      if (window.StockTheme) window.StockTheme.toggle();
+      paintMenu();
+    });
+    if (proxy && scope) {
+      proxy.addEventListener('change', () => {
+        scope.value = proxy.value;
+        scope.dispatchEvent(new Event('change', { bubbles: true }));
+        close();
+      });
+    }
+    // 點選單外面、按 Esc、換頁都收起來
+    document.addEventListener('click', (e) => {
+      if (!menu.hidden && !menu.contains(e.target) && e.target !== more) close();
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && !menu.hidden) { close(); more.focus(); }
+    });
+    window.addEventListener('hashchange', close);
   }
 
   // 鍵盤「/」聚焦搜尋；正在打字的時候（輸入框、選單、可編輯區）不搶
