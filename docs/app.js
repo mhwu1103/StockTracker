@@ -5478,21 +5478,35 @@ function flowQuad(p) {
 /** 億的金額：10 億以下一位小數，帶正負號。 */
 const flowOku = (v) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${num(Math.abs(v), Math.abs(v) < 10 ? 1 : 0)}億`;
 
-/** 動向頁的一句話：各象限幾族，這週法人買最多、賣最多的是哪一族。 */
+/**
+ * 動向頁的一句話：各象限幾族，這週法人買最多、賣最多的是哪一族。
+ * 回傳兩塊：tiles（四個象限各幾族，放最上面）與 side（一句話＋買賣各前三，放圖的右邊）。
+ */
 function instiFlowSay(rows, at, who, date) {
   const live = rows.map((g) => ({ g, p: g.pts[who][at] })).filter((x) => x.p);
-  if (!live.length) return takeaway('這一天每一族都算不出來（前 20 個交易日的法人資料不齊）。', date);
+  if (!live.length) return { tiles: '', side: takeaway('這一天每一族都算不出來（前 20 個交易日的法人資料不齊）。', date) };
   const count = (q) => live.filter((x) => flowQuad(x.p) === q).length;
-  const buy = live.reduce((a, b) => (b.p[0] > a.p[0] ? b : a));
-  const sell = live.reduce((a, b) => (b.p[0] < a.p[0] ? b : a));
+  const byNet = live.slice().sort((a, b) => b.p[0] - a.p[0]);
+  const buy = byNet[0];
+  const sell = byNet[byNet.length - 1];
   const whoText = FLOW_WHO.find((w) => w.value === who).label;
-  const stats = FLOW_QUADS.map((x) => ({ b: count(x.q), span: `${x.q}<br><small>${x.hint}</small>`, cls: x.cls }));
-  return takeaway(
-    `近 5 個交易日，${whoText}在 ${live.length} 族裡淨買 ${count('加碼') + count('買盤收斂')} 族、
-     淨賣 ${count('賣壓收斂') + count('減碼')} 族；買最多的是 <b>${esc(buy.g.name)}</b>
-     ${tint(buy.p[0], flowOku(buy.p[0]))}（${flowQuad(buy.p)}），
-     賣最多的是 <b>${esc(sell.g.name)}</b> ${tint(sell.p[0], flowOku(sell.p[0]))}（${flowQuad(sell.p)}）。`,
-    `${date} · ${whoText} · 近 5 日`, stats);
+  const tiles = `<div class="ifl-tiles">${FLOW_QUADS.map((x) => `<div class="ifl-tile ${x.cls}">
+      <span>${x.q}</span><b class="num">${count(x.q)}<small>族</small></b><em>${x.hint}</em></div>`).join('')}</div>`;
+  const rank = ['最多', '第二', '第三'];
+  const topRow = (x, k, side) => `<li><span>${side}${rank[k]}</span><b>${esc(x.g.name)}</b>${tint(x.p[0], flowOku(x.p[0]))}</li>`;
+  const buys = byNet.filter((x) => x.p[0] > 0).slice(0, 3);
+  const sells = byNet.filter((x) => x.p[0] < 0).reverse().slice(0, 3);
+  const side = `<section class="card ifl-side">
+      <h2>一句話 <small>${esc(date)} · ${whoText} · 近 5 日</small></h2>
+      <p class="lede">近 5 個交易日，${whoText}在 ${live.length} 族裡淨買 ${count('加碼') + count('買盤收斂')} 族、
+       淨賣 ${count('賣壓收斂') + count('減碼')} 族；買最多的是 <b>${esc(buy.g.name)}</b>
+       ${tint(buy.p[0], flowOku(buy.p[0]))}（${flowQuad(buy.p)}），
+       賣最多的是 <b>${esc(sell.g.name)}</b> ${tint(sell.p[0], flowOku(sell.p[0]))}（${flowQuad(sell.p)}）。</p>
+      <ul class="ifl-top">${buys.map((x, k) => topRow(x, k, '淨買')).join('')}${sells.map((x, k) => topRow(x, k, '淨賣')).join('')}</ul>
+      <p class="note ifl-side__bt"><b>回測 2021-10～2026-10</b>：同一天加碼減掉減碼，之後 20 日 +0.26%（t 2.4），
+        比一趟來回成本 0.585% 還小；剛翻進加碼的那天反而比較差（−0.36%）。這張圖看錢往哪裡跑，不拿來挑族群——細節在最下面。</p>
+    </section>`;
+  return { tiles, side };
 }
 
 async function renderInstiFlow(view) {
@@ -5534,22 +5548,29 @@ async function renderInstiFlow(view) {
     .map((g) => ({ g, p: g.pts[who][at] }))
     .filter((x) => x.p)
     .sort((a, b) => b.p[0] - a.p[0]);
+  // 近 5 日淨買賣的長條：以這一天絕對值最大的那一族當滿格，往右買、往左賣
+  const maxNet = Math.max(1e-9, ...list.map((x) => Math.abs(x.p[0])));
   const listRows = list.map(({ g, p }) => {
     const q = flowQuad(p);
+    const w = (Math.abs(p[0]) / maxNet) * 50;
     return `
-    <div class="row row--flow ${pinned.has(g.name) ? 'pin' : ''}" data-flowpin="${esc(g.name)}" role="button" tabindex="0"
+    <div class="row--flow ifl-row ${pinned.has(g.name) ? 'pin' : ''}" data-flowpin="${esc(g.name)}" role="button" tabindex="0"
          ${hidden.has(g.name) ? 'hidden' : ''}>
-      <div class="tag ${flowCls(q)}"><span class="mark">${q}</span></div>
-      <div class="ident"><span class="name">${esc(g.name)}</span>
-        <span class="code">${g.n} 檔 · 20 日量 ${num(p[2], 0)} 億</span></div>
-      <div class="figures"><span class="value ${trend(p[0])}">${flowOku(p[0])}</span>
-        <span class="price">日均差 ${flowOku(p[1])}/天</span></div>
+      <span class="ifl-row__name">${esc(g.name)}</span>
+      <span class="ifl-row__q ${flowCls(q)}"><i></i>${q}</span>
+      <span class="ifl-row__n num">${g.n}<small> 檔</small></span>
+      <span class="ifl-row__vol num"><small>20 日量 </small>${num(p[2], 0)}</span>
+      <span class="ifl-row__bar" aria-hidden="true"><i class="${p[0] >= 0 ? 'up' : 'down'}"
+        style="${p[0] >= 0 ? 'left:50%' : `left:${(50 - w).toFixed(1)}%`};width:${w.toFixed(1)}%"></i></span>
+      <span class="ifl-row__net num ${trend(p[0])}">${flowOku(p[0])}</span>
+      <span class="ifl-row__diff num ${trend(p[1])}"><small>日均差 </small>${flowOku(p[1])}<small>/天</small></span>
     </div>`;
   }).join('');
+  const say = instiFlowSay(rows, at, who, state.date);
 
   view.innerHTML = `${controls}
-    ${instiFlowSay(rows, at, who, state.date)}
-    ${flowPicker(rows, list, mode)}
+    ${say.tiles}
+    <div class="ifl-grid">
     <section class="card flow-card">
       <h2>族群法人四象限 <small>越右＝這週買越多，越上＝這週比這個月更積極，泡泡越大＝近 20 日進出越多</small></h2>
       <div class="map-box"><div class="quad-box flow-box"></div></div>
@@ -5568,9 +5589,14 @@ async function renderInstiFlow(view) {
         ${mode === 'industry' ? '' : '題材族群一檔可屬多族，重疊的股票兩邊都算。'}
         只算普通股（ETF 的買賣超大多是申購買回），上市櫃合計，不跟頂部的範圍切換。</p>
     </section>
-    <section class="card">
-      <h2>這週法人買賣 <small>依近 5 日淨買賣排序 · <span class="flow-shown"></span></small></h2>
-      ${listRows || '<p class="hint">這一天沒有算得出來的族群。</p>'}
+    ${say.side}
+    </div>
+    ${flowPicker(rows, list, mode)}
+    <section class="card ifl-list">
+      <h2>這週法人買賣 <small>依近 5 日淨買賣排序 · <span class="flow-shown"></span> · 點一列釘選</small></h2>
+      ${listRows ? `<div class="ifl-head" aria-hidden="true"><span>族群</span><span>象限</span><span>檔數</span><span>20 日量（億）</span>
+        <span class="ifl-head__bar">← 淨賣　近 5 日　淨買 →</span><span>淨買賣</span><span>日均差（億/天）</span></div>${listRows}`
+        : '<p class="hint">這一天沒有算得出來的族群。</p>'}
       <p class="hint flow-none" hidden>一族都沒選，在上面的「選族群」挑幾族。</p>
     </section>
     <section class="card">
@@ -6721,11 +6747,22 @@ function quoteRow(item, values, { withTable = true } = {}) {
  *
  * valuesOf 給迷你走勢的序列；withTable 為假時來源表寫在卡片標題上，不再出一欄。
  */
-const quoteList = (items, valuesOf, { withTable = true } = {}) => listOf(items,
+const quoteList = (items, valuesOf, { withTable = true, compact = false } = {}) => listOf(items,
   (item) => quoteRow(item, valuesOf(item), { withTable }),
   () => ({
     href: (item) => `#/quote/${encodeURIComponent(item.id)}`,
-    cols: [
+    // compact：漲跌最多那兩張並排、只有半個寬，來源表與單位收進品項名底下那一行
+    cols: compact ? [
+      col('品項', W.title, 'w-name', (item) => `${esc(item.name)}<small class="qt-sub">${esc(
+        [item.table, quoteUnit(item), (QUOTE_KINDS[item.kind] || QUOTE_KINDS.price).tag].filter(Boolean).join(' · '))}</small>`),
+      col('走勢', W.spark, 'w-spark', (item) => sparkline(valuesOf(item))),
+      col('最新', W.price, 'w-num w-val', (item) => quoteNum(item.last.v)),
+      col('報價日', W.date, 'w-num w-streak', (item) => esc(item.last.d)),
+      col(quoteSpanSpec().label, W.pct, 'w-num', (item) => {
+        const chg = quoteChg(item);
+        return chg === null ? '—' : `<em class="${trend(chg)}">${signedPct(chg, 2)}</em>`;
+      }),
+    ] : [
       col('品項', W.title, 'w-name', (item) => esc(item.name)),
       ...(withTable
         ? [col('來源表', W.text, 'w-ind', (item) => esc(item.table))] : []),
@@ -6754,13 +6791,19 @@ function quoteSay(items, movers, latest) {
   const top = movers.up[0] || null;
   const bottom = movers.down[0] || null;
   const costs = items.filter((i) => i.kind !== 'price').length;
+  // 指數／匯率類（還在更新的）各給一格：它們是大環境，不參與漲跌最多的比較也值得一眼看到
+  const envs = items.filter((i) => i.kind === 'index');
 
-  const stats = [
-    { b: pair(up, down), span: `${esc(spec.label)}漲／跌（項）` },
-    ...(top ? [{ b: signedPct(quoteChg(top), 1), span: esc(clip(top.name, 18)), cls: 'up' }] : []),
-    ...(bottom ? [{ b: signedPct(quoteChg(bottom), 1), span: esc(clip(bottom.name, 18)), cls: 'down' }] : []),
-    { b: `${items.length - costs} / ${items.length}`, span: '成品報價／全部品項' },
-  ];
+  const tile = (lab, val, sub, cls = '', href = '') => `<${href ? `a href="${href}"` : 'div'} class="qt-tile">
+      <span>${lab}</span><b class="num ${cls}">${val}</b><small>${sub}</small></${href ? 'a' : 'div'}>`;
+  const tiles = `<div class="qt-tiles">
+    ${tile(`${esc(spec.label)}漲／跌`, `${pair(up, down)}<i>項</i>`, `${items.length} 項裡 ${graded.length} 項算得出變化`)}
+    ${top ? tile('漲最多', signedPct(quoteChg(top), 1), esc(clip(top.name, 22)), 'up', `#/quote/${encodeURIComponent(top.id)}`) : ''}
+    ${bottom ? tile('跌最多', signedPct(quoteChg(bottom), 1), esc(clip(bottom.name, 22)), 'down', `#/quote/${encodeURIComponent(bottom.id)}`) : ''}
+    ${envs.map((e) => tile(esc(clip(e.name, 12)), quoteNum(e.last.v),
+      `${esc(spec.label)} <em class="${trend(quoteChg(e))}">${signedPct(quoteChg(e), 2)}</em>`, '', `#/quote/${encodeURIComponent(e.id)}`)).join('')}
+    ${tile('成品報價／全部', `${items.length - costs} / ${items.length}`, '其餘是成本指標與大環境')}
+  </div>`;
 
   const sentence = graded.length
     ? `以 ${esc(spec.label)}計，${items.length} 個追蹤品項裡有 ${graded.length} 項算得出變化，
@@ -6775,7 +6818,12 @@ function quoteSay(items, movers, latest) {
     公開成品報價，這一頁能給的是它們的上游原料價：銅、銀、鈀與多晶矽，標成「成本」的那些。
     原料漲不等於成品漲得動 —— 漲價能不能轉嫁出去是另一件事，這一頁不回答那個問題。`;
 
-  return takeaway(sentence, `最新報價日 ${latest}`, stats, note);
+  const side = `<section class="card qt-side">
+    <h2>一句話 <small>最新報價日 ${esc(latest)}</small></h2>
+    <p class="lede">${sentence}</p>
+    <p class="note">${note}</p>
+  </section>`;
+  return { tiles, side };
 }
 
 function quoteMovers(items) {
@@ -6857,31 +6905,28 @@ async function quoteThemeRows(items, spec) {
 
 function quoteThemeCard(pack, spec) {
   if (!pack || !pack.rows.length) return '';
+  // 報價中位數的長條：以這一頁絕對值最大的那一族當滿格，往右漲、往左跌
+  const maxMid = Math.max(1e-9, ...pack.rows.map((r) => Math.abs(r.mid ?? 0)));
   const rows = pack.rows.map((r) => {
     const onlyCost = !r.kinds.has('price');
-    return `<div class="row row--theme">
-      <div class="ident">
-        <span class="name">${esc(r.group)}</span>
-        <span class="code">${r.quotes} 個品項${onlyCost ? '（只有成本指標）' : ''}
-          · 榜上 ${r.onBoard}／${r.codes} 檔${r.baseOn === r.onBoard ? '' : `（基準日 ${r.baseOn} 檔）`}</span>
-      </div>
-      <div class="figures">
-        <span class="value"><em class="${trend(r.mid)}">${signedPct(r.mid, 2)}</em></span>
-        <span class="price">報價中位數</span>
-      </div>
-      <div class="figures">
-        <span class="value"><em class="${trend(r.flow)}">${
-          r.flow === null ? '—' : `${r.flow > 0 ? '+' : '-'}${okuText(Math.abs(r.flow))}`}</em></span>
-        <span class="price">成交值 ${okuText(r.value)}</span>
-      </div>
-      <div class="figures">
-        <span class="value"><em class="${trend(r.chg)}">${signedPct(r.chg, 2)}</em></span>
-        <span class="price">加權漲跌</span>
-      </div>
+    const w = r.mid === null ? 0 : (Math.abs(r.mid) / maxMid) * 50;
+    return `<div class="qt-trow">
+      <span class="qt-trow__name"><b>${esc(r.group)}</b>
+        <small>${r.quotes} 個品項${onlyCost ? '（只有成本指標）' : ''}
+          · 榜上 ${r.onBoard}／${r.codes} 檔${r.baseOn === r.onBoard ? '' : `（基準日 ${r.baseOn} 檔）`}</small></span>
+      <span class="qt-trow__bar" aria-hidden="true">${r.mid === null ? '' : `<i class="${r.mid >= 0 ? 'up' : 'down'}"
+        style="left:${r.mid >= 0 ? 50 : (50 - w).toFixed(1)}%;width:${w.toFixed(1)}%"></i>`}</span>
+      <span class="qt-trow__mid num"><small>報價中位數 </small><em class="${trend(r.mid)}">${signedPct(r.mid, 2)}</em></span>
+      <span class="qt-trow__flow num"><small>成交值增減 </small><em class="${trend(r.flow)}">${
+        r.flow === null ? '—' : `${r.flow > 0 ? '+' : '-'}${okuText(Math.abs(r.flow))}`}</em></span>
+      <span class="qt-trow__val num"><small>成交值 </small>${okuText(r.value)}</span>
+      <span class="qt-trow__chg num"><small>加權漲跌 </small><em class="${trend(r.chg)}">${signedPct(r.chg, 2)}</em></span>
     </div>`;
   });
-  return `<section class="card">
-    <h2>報價 × 族群 <small>${esc(spec.label)}</small></h2>
+  return `<section class="card qt-theme">
+    <h2>報價 × 族群 <small>${esc(spec.label)} · 對比 ${esc(pack.baseDate || '—')}</small></h2>
+    <div class="qt-trow qt-trow--head" aria-hidden="true"><span>族群</span><span>← 跌　報價中位數　漲 →</span>
+      <span>${esc(spec.label)}</span><span>成交值增減</span><span>成交值</span><span>加權漲跌</span></div>
     ${rows.join('')}
     <p class="note">左邊是報價（${esc(spec.label)}，取該族群所有品項的中位數），
       右邊三格是這一族在台股的反應：對比 ${esc(pack.baseDate || '—')}（${esc(spec.days_label)}）的
@@ -6943,15 +6988,19 @@ async function renderQuoteList(view, index) {
       `報價日 ${asof} · ${group[0].freq}更新 · ${group.length} 項`, rows);
   });
 
-  const moverRows = (list, n = 6) => quoteList(list.slice(0, n), valuesOf);
+  const moverRows = (list, n = 6) => quoteList(list.slice(0, n), valuesOf, { compact: true });
 
+  const say = quoteSay(picked, movers, index.latest);
+  const themeCard = quoteThemeCard(themePack, spec);
   view.innerHTML = `
-    <div class="controls">${pills('quotecat', catPills, state.quoteCat)}</div>
-    <div class="controls">${pills('quotespan', QUOTE_SPANS, state.quoteSpan)}</div>
-    ${quoteSay(picked, movers, index.latest)}
-    ${quoteThemeCard(themePack, spec)}
+    <div class="controls qt-controls">${pills('quotecat', catPills, state.quoteCat)}
+      ${pills('quotespan', QUOTE_SPANS, state.quoteSpan)}</div>
+    ${say.tiles}
+    <div class="qt-grid${themeCard ? '' : ' is-solo'}">${themeCard}${say.side}</div>
+    <div class="qt-movers">
     ${listCard('漲最多', `${spec.label} · 取前 6 項`, moverRows(movers.up), '這個期間沒有品項在漲')}
     ${listCard('跌最多', `${spec.label} · 取前 6 項`, moverRows(movers.down), '這個期間沒有品項在跌')}
+    </div>
     ${tableCards.join('')}
     ${retired.length ? `<section class="card">
       <h2>已停止報價 <small>${retired.length} 個品項</small></h2>

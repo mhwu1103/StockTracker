@@ -61,14 +61,30 @@ function stat(value, label, cls = '') {
 }
 
 // --------------------------------------------------------------------------
+/** 回測標籤：有預測力（琥珀實框）、沒有（灰框，只當參考） */
+const tag = (v) => (v.ok === null || v.ok === undefined ? ''
+  : `<span class="fut-tag ${v.ok ? 'is-ok' : 'is-no'}">${v.ok ? '有預測力' : '只當參考'}</span>`);
+
+/** 近一年位置：一條 0～100 的軌道，標記在第幾 %（越右＝近一年越高） */
+const rankBar = (rank) => (rank === null || rank === undefined ? '<span class="fut-rank">—</span>'
+  : `<span class="fut-rank"><i><b style="width:${rank}%"></b><em style="left:${rank}%"></em></i><small>近一年第 ${rank}%</small></span>`);
+
 function wallCard(D) {
   const w = D.wall;
-  return `<section class="card">
-    <h2>關卡 <small>選擇權最近月契約未平倉最大的履約價</small></h2>
-    <div class="stat-grid">
-      ${stat(fmt(w.close), `${md(D.asof)} 加權指數`)}
-      ${stat(fmt(w.cw), `買權關卡（${fmt(w.cwo)} 口）· 上方 ${fmt(((w.cw - w.close) / w.close) * 100, 1)}%`)}
-      ${stat(fmt(w.pw), `賣權關卡（${fmt(w.pwo)} 口）· 下方 ${fmt(((w.close - w.pw) / w.close) * 100, 1)}%`)}
+  const up = w.cw ? ((w.cw - w.close) / w.close) * 100 : null;
+  const down = w.pw ? ((w.close - w.pw) / w.close) * 100 : null;
+  // 加權收盤落在兩道關卡之間的哪裡；缺一邊就拿收盤上下各 10% 當軌道的端點
+  const hi = w.cw || w.close * 1.1;
+  const lo = w.pw || w.close * 0.9;
+  const at = Math.max(0, Math.min(100, ((w.close - lo) / (hi - lo)) * 100));
+  return `<section class="card fut-wall" id="fut-wall">
+    <h2>選擇權關卡 <small>最近月契約未平倉最大的履約價</small></h2>
+    <div class="fut-wall__rows">
+      <div class="fut-wall__row is-up"><span>買權關卡</span><b class="num">${w.cw ? fmt(w.cw) : '—'}</b><small class="num">${w.cw ? `${fmt(w.cwo)} 口 · 上方 ${fmt(up, 1)}%` : '今天沒有'}</small></div>
+      <div class="fut-wall__row is-now"><span>${md(D.asof)} 加權</span><b class="num">${fmt(w.close)}</b><small></small></div>
+      <div class="fut-wall__row is-down"><span>賣權關卡</span><b class="num">${w.pw ? fmt(w.pw) : '—'}</b><small class="num">${w.pw ? `${fmt(w.pwo)} 口 · 下方 ${fmt(down, 1)}%` : '今天沒有落在下方'}</small></div>
+      <div class="fut-wall__track" aria-hidden="true"><i style="left:${at.toFixed(1)}%"></i></div>
+      <div class="fut-wall__ends" aria-hidden="true"><span>${w.pw ? '賣權關卡' : '收盤 −10%'}</span><span>加權在兩道關卡之間的位置</span><span>${w.cw ? '買權關卡' : '收盤 +10%'}</span></div>
     </div>
     ${lineChart([
       { data: D.index, cls: 'fut-line--main', label: '加權指數' },
@@ -82,29 +98,77 @@ function wallCard(D) {
   </section>`;
 }
 
+/** 外資淨部位：放在左上當主角，大數字、近一年位置、走勢與兩個變化 */
 function netCard(D) {
   const n = D.net;
-  return `<section class="card">
-    <h2>外資淨部位 <small>約當大台＝大台 ＋ 小台 ÷ 4 · 口</small></h2>
-    <div class="stat-grid">
-      ${stat(signed(n.now), `${n.now < 0 ? '淨空' : '淨多'} · ${rankText(n.rank)}`, dir(n.now))}
-      ${stat(signed(n.chg20), `近 20 日變化 · 近一年第 ${n.fastRank ?? '—'}%`, dir(n.chg20))}
-      ${stat(signed(n.chg5), '近 5 日變化', dir(n.chg5))}
-      ${stat(`${signed(n.tr)} / ${signed(n.de)}`, '投信 / 自營（大台）')}
+  return `<section class="card fut-hero" id="fut-net">
+    <div class="fut-hero__lab">外資淨部位 · 約當大台（大台 ＋ 小台 ÷ 4）</div>
+    <div class="fut-hero__big"><b class="num ${dir(n.now)}">${signed(n.now)}</b><span>口</span>
+      <em class="fut-chip ${dir(n.now)}">${n.now < 0 ? '淨空' : '淨多'} · ${rankText(n.rank)}</em></div>
+    ${lineChart([{ data: n.series, cls: 'fut-line--main', label: '外資淨部位' }], { zero: true, label: '外資淨部位', unit: ' 口' })}
+    <div class="fut-hero__stats">
+      <div><span>近 20 日變化</span><b class="num ${dir(n.chg20)}">${signed(n.chg20)}</b><small>近一年第 ${n.fastRank ?? '—'}%</small></div>
+      <div><span>近 5 日變化</span><b class="num ${dir(n.chg5)}">${signed(n.chg5)}</b></div>
+      <div><span>投信 / 自營（大台）</span><b class="num">${signed(n.tr)} / ${signed(n.de)}</b></div>
     </div>
     ${n.fast ? `<p class="rule-level rule-level--warn"><b>外資空單一個月加得特別快</b>
       <span>近 20 日變化落在近一年最快的 ${D.rules.fast}%。回測（2019 起）這種日子之後 5 天大盤平均約 0%，其他日子 +0.6%——短線別追高。
       放進策略當多空開關則比 120 日線差，所以只是提醒。</span></p>` : ''}
-    ${lineChart([{ data: n.series, cls: 'fut-line--main', label: '外資淨部位' }], { zero: true, label: '外資淨部位', unit: ' 口' })}
     <details class="explain" data-fold="futures-net"><summary>怎麼讀</summary>
       <p class="note">外資長年淨空，有一大塊是幫手上的現股避險，所以水位本身不代表看空；要看的是<b>變化</b>：空單在短時間內加很多才是訊號。</p></details>
     ${verdict(n)}
   </section>`;
 }
 
+/** 右上：七個指標一張表，點一列捲到下面那一張的走勢與說明 */
+function overviewCard(D) {
+  const rows = [
+    { id: 'net', name: '外資淨部位', sub: `約當大台 · ${D.net.now < 0 ? '淨空' : '淨多'}`, v: D.net, now: `${signed(D.net.now)}<small>口</small>`, chg: signed(D.net.chg5), unit: '口' },
+    { id: 'fopt', name: '外資選擇權', sub: `買權 − 賣權淨金額 · ${D.fopt.now >= 0 ? '偏多' : '偏空'}`, v: D.fopt, now: `${signed(D.fopt.now, 1)}<small>億</small>`, chg: signed(D.fopt.chg5, 1), unit: '億' },
+    { id: 'retail', name: '散戶多空比', sub: `小台 · ${D.retail.now > 0 ? '散戶偏多' : '散戶偏空'}`, v: D.retail, now: `${signed(D.retail.now, 1)}%`, chg: signed(D.retail.chg5, 1), unit: 'pp' },
+    { id: 'pnl', name: '外資期貨成本', sub: `估算損益 ${signed(D.pnl.now, 1)} 億`, v: D.pnl, now: `${fmt(D.pnl.cost)}<small>點</small>`, chg: signed(D.pnl.chg5, 1), unit: '億', neutral: true },
+    { id: 'large', name: '大額交易人', sub: '前十大特定法人淨部位', v: D.large, now: `${signed(D.large.now, 1)}%`, chg: signed(D.large.chg5, 1), unit: 'pp' },
+    { id: 'pc', name: 'P/C 未平倉比', sub: `成交量 P/C ${fmt(D.pc.pcv, 1)}%`, v: D.pc, now: `${fmt(D.pc.now, 1)}%`, chg: signed(D.pc.chg5, 1), unit: 'pp', neutral: true },
+    { id: 'basis', name: '基差', sub: `${D.basis.now >= 0 ? '正價差' : '逆價差'} ${signed(D.basis.pct, 2)}%`, v: D.basis, now: `${signed(D.basis.now)}<small>點</small>`, chg: signed(D.basis.chg5), unit: '點' },
+  ];
+  return `<section class="card fut-over">
+    <h2>七個指標 <small>${esc(D.asof)} · 近一年的位置與回測結論 · 點一列看走勢</small></h2>
+    <div class="fut-over__head" aria-hidden="true"><span>指標</span><span>今天</span><span>近一年位置</span><span>5 日變化</span><span>回測</span></div>
+    ${rows.map((r) => {
+      const d = r.neutral ? '' : dir(r.dirOf ?? r.v.now);
+      return `<a class="fut-over__row" href="#fut-${r.id}">
+        <span class="fut-over__name"><b>${r.name}</b><small>${esc(r.sub)}</small></span>
+        <span class="fut-over__now num ${d}">${r.now}</span>
+        ${rankBar(r.v.rank)}
+        <span class="fut-over__chg num">${r.chg}<small>${r.unit}</small></span>
+        <span class="fut-over__tag">${tag(r.v)}</span></a>`;
+    }).join('')}
+    <p class="note">選擇權關卡另見左下。「有預測力」是 2019～2026 以 2022-07 切前後兩段、兩段都同方向才算；
+      效果是 5 天內零點幾個百分點，不是買賣訊號。</p>
+  </section>`;
+}
+
+/** 右下：只看回測有預測力的那幾個，今天有沒有亮燈（燈號就是頁面原本的三個警示條件） */
+function readCard(D) {
+  const cells = [
+    { k: '外資淨部位 20 日', on: D.net.fast, yes: '空單加速', no: '沒有加速',
+      why: `近 20 日${D.net.chg20 < 0 ? '空單多了' : '空單少了'} ${fmt(Math.abs(D.net.chg20))} 口，速度排近一年第 ${D.net.fastRank ?? '—'}%；最快的 ${D.rules.fast}% 才亮燈` },
+    { k: '外資選擇權', on: D.fopt.bear, yes: '偏空警訊', no: '沒有偏空',
+      why: `${signed(D.fopt.now, 1)} 億，近一年第 ${D.fopt.rank}%；最偏空的 20% 才亮燈` },
+    { k: '散戶多空比（反向）', on: D.retail.hot, yes: '散戶過熱', no: '沒有過熱',
+      why: `${signed(D.retail.now, 1)}%，近一年第 ${D.retail.rank}%；最偏多的 ${D.rules.hot}% 才亮燈` },
+  ];
+  return `<section class="card fut-read">
+    <h2>今天的讀法 <small>只看回測有預測力的三個</small></h2>
+    <div class="fut-read__grid">${cells.map((c) => `<div class="fut-read__cell${c.on ? ' is-on' : ''}">
+      <span>${c.k}</span><b>${c.on ? c.yes : c.no}</b><small>${esc(c.why)}</small></div>`).join('')}</div>
+    <p class="note">亮燈的意思是「短線小心」：回測裡這種日子之後 5 天大盤比平常弱，但沒有一個拿來當多空開關比 120 日線好。</p>
+  </section>`;
+}
+
 function foptCard(D) {
   const x = D.fopt;
-  return `<section class="card">
+  return `<section class="card fut-detail" id="fut-fopt">
     <h2>外資選擇權 <small>買權淨金額 − 賣權淨金額 · 億元</small></h2>
     <div class="stat-grid">
       ${stat(signed(x.now, 1), `${x.now >= 0 ? '偏多' : '偏空'} · ${rankText(x.rank)}`, dir(x.now))}
@@ -124,7 +188,7 @@ function foptCard(D) {
 
 function pnlCard(D) {
   const p = D.pnl;
-  return `<section class="card">
+  return `<section class="card fut-detail" id="fut-pnl">
     <h2>外資期貨成本 <small>估算 · 損益單位億元</small></h2>
     <div class="stat-grid">
       ${stat(fmt(p.cost), '估算平均成本（點）')}
@@ -141,7 +205,7 @@ function pnlCard(D) {
 
 function retailCard(D) {
   const x = D.retail;
-  return `<section class="card">
+  return `<section class="card fut-detail" id="fut-retail">
     <h2>散戶多空比 <small>小台 · %</small></h2>
     <div class="stat-grid">
       ${stat(`${signed(x.now, 1)}%`, `${x.now > 0 ? '散戶偏多' : '散戶偏空'} · ${rankText(x.rank)}`, dir(x.now))}
@@ -160,7 +224,7 @@ function retailCard(D) {
 
 function largeCard(D) {
   const x = D.large;
-  return `<section class="card">
+  return `<section class="card fut-detail" id="fut-large">
     <h2>大額交易人 <small>前十大特定法人淨部位 ÷ 全市場未沖銷 · %</small></h2>
     <div class="stat-grid">
       ${stat(`${signed(x.now, 1)}%`, rankText(x.rank), dir(x.now))}
@@ -177,7 +241,7 @@ function largeCard(D) {
 
 function pcCard(D) {
   const x = D.pc;
-  return `<section class="card">
+  return `<section class="card fut-detail" id="fut-pc">
     <h2>P/C 比 <small>賣權未平倉 ÷ 買權未平倉 · %</small></h2>
     <div class="stat-grid">
       ${stat(`${fmt(x.now, 1)}%`, rankText(x.rank))}
@@ -193,7 +257,7 @@ function pcCard(D) {
 
 function basisCard(D) {
   const x = D.basis;
-  return `<section class="card">
+  return `<section class="card fut-detail" id="fut-basis">
     <h2>基差 <small>台指期近月 − 加權指數 · 點</small></h2>
     <div class="stat-grid">
       ${stat(signed(x.now), `${x.now >= 0 ? '正價差' : '逆價差'}（${signed(x.pct, 2)}%）`, dir(x.now))}
@@ -212,7 +276,9 @@ function basisCard(D) {
 function render() {
   const D = state.data;
   $('#meta').textContent = `資料 ${D.asof} · 外資約當大台 ${signed(D.net.now)} 口${D.net.fast ? ' · ⚠ 外資空單加速' : ''}${D.retail.hot ? ' · ⚠ 散戶偏多' : ''}${D.fopt.bear ? ' · ⚠ 外資選擇權偏空' : ''}`;
-  $('#view').innerHTML = wallCard(D) + netCard(D) + foptCard(D) + pnlCard(D) + retailCard(D) + largeCard(D) + pcCard(D) + basisCard(D);
+  $('#view').innerHTML = `<div class="fut-grid">${netCard(D)}${overviewCard(D)}${wallCard(D)}${readCard(D)}</div>
+    <h3 class="fut-sec">每個指標的走勢與回測</h3>
+    <div class="fut-details">${foptCard(D)}${retailCard(D)}${pnlCard(D)}${largeCard(D)}${pcCard(D)}${basisCard(D)}</div>`;
   LWChart.mount($('#view'));
 }
 
