@@ -1422,13 +1422,15 @@ const comboList = (stocks, baseMap) => listOf(stocks,
     cols: [
       col('名次', W.rank, 'w-rank',
         (s) => `<b>${s.rank}</b>${deltaBadge(s.rank, (baseMap.get(s.code) || {}).rank)}`),
-      col('名稱', W.name, 'w-name', (s) => wideName(s.code, s.name, s.m)),
-      ...(hasIndustry() ? [colIndustry((s) => s.code, true)] : []),
+      col('名稱', 'minmax(9rem, 1.6fr)', 'w-name', (s) => wideName(s.code, s.name, s.m)),
       col('收盤', W.price, 'w-num', (s) => cellNum(s.close)),
       col('漲跌%', W.pct, 'w-num', (s) => widePct(s.changePct)),
       col('成交量', W.lots, 'w-num w-val', (s) => `${num(lots(s.volume), 0)} 張`),
       col('量能', W.note, 'w-num w-streak', (s) => volHighLabel(volHigh(s))),
-      col('RSI', W.pct, 'w-num', (s) => { const r = rsiOf(s); return r ? num(r.value, 1) : '—'; }),
+      col('RSI', 'minmax(6.4rem, 8rem)', 'w-num', (s) => {
+        const r = rsiOf(s);
+        return r ? `<i class="cb-rsi"><i style="left:${Math.min(100, Math.max(0, r.value)).toFixed(1)}%"></i></i>${num(r.value, 1)}` : '—';
+      }),
       col('均線與 MACD', W.chipsMacd, 'w-chips', (s) => `${maChips(s)}${macdChip(s)}`),
     ],
   }));
@@ -1455,11 +1457,35 @@ async function renderCombo(view) {
         m ? (macdAbove(m) ? 'Y' : 'N') : ''];
     }));
 
+  // 上面四格：這一批命中的長相。K 棒、四線、MACD 交叉都是用條件列同一個判斷函式數的
+  const days = Number(picks.days);
+  const cnt = (f) => hit.filter(f).length;
+  const red = cnt((s) => comboPass(s, 'bar', 'red', days));
+  const black = cnt((s) => comboPass(s, 'bar', 'black', days));
+  const stackUp = cnt((s) => maStacked(s, 'up'));
+  const stackDown = cnt((s) => maStacked(s, 'down'));
+  const golden = cnt((s) => macdCrossed(s, 'up', days));
+  const death = cnt((s) => macdCrossed(s, 'down', days));
+  const pairCell = (a, b) => `<span class="up">${a}</span> / <span class="down">${b}</span>`;
+
   view.innerHTML = `
-    ${condDrawer('combo', steps, hit.length,
-    `<div class="conds">${COMBO_CONDS.map((c) => comboCond(c, picks, pool)).join('')}</div>`)}
     ${hasOpen ? '' : `<p class="hint">${state.date} 的資料沒有開盤價，「K 棒」那一排篩不到東西。</p>`}
-    <section class="card funnel-card">
+    <div class="cb-grid">
+    <section class="card cb-panel">
+      <h2 class="cb-panel__h">條件 <small>選幾排就取交集 · 數字是單選那一格的檔數</small></h2>
+      ${condDrawer('combo', steps, hit.length,
+    `<div class="conds">${COMBO_CONDS.map((c) => comboCond(c, picks, pool)).join('')}</div>`)}
+      <p class="note cb-panel__tip">明天臨界價與 RSI 回測只在單一指標頁：點上面那排的爆量、均線、MACD、RSI。</p>
+    </section>
+    <div class="cb-main">
+    <div class="card cb-stats"><div class="stat-grid stat-grid--4">
+      <div class="stat"><small class="rk-sub">${steps.length ? `榜上前 ${TOP} 名的 ${num((hit.length / (pool.length || 1)) * 100, 0)}%` : '還沒下條件＝榜上全部'}</small>
+        <b class="accent">${hit.length}<span class="unit">檔</span></b><span>命中</span></div>
+      <div class="stat"><b>${hasOpen ? pairCell(red, black) : '—'}</b><span>收紅 / 收黑</span></div>
+      <div class="stat"><b>${pairCell(stackUp, stackDown)}</b><span>四線全上 / 全下</span></div>
+      <div class="stat"><b>${pairCell(golden, death)}</b><span>MACD 黃金 / 死亡交叉（近 ${days} 日）</span></div>
+    </div></div>
+    <section class="card funnel-card${steps.length ? '' : ' is-empty'}">
       <h2>技術組合 <small>${esc(state.date)} 榜上前 ${TOP} 名 · 命中 ${hit.length} 檔</small></h2>
       ${steps.length ? `<ol class="funnel">
         <li><span>全部</span><b>${pool.length}</b></li>
@@ -1473,10 +1499,15 @@ async function renderCombo(view) {
         「四線」「零軸」「RSI 值」看的是<b>現在</b>的位置，不看天數。</p>
       </details>
     </section>
-    ${exportBar()}
-    ${listCard('命中的股票', `依名次排序 · 共 ${hit.length} 檔`,
-      comboList(sorted, baseMap),
-      `${state.date} 榜上沒有一檔同時符合這幾條。看上面的漏斗，掉到 0 的那一條就是最緊的。`)}
+    <section class="card cb-hits">
+      <div class="rk-head"><h2>命中的股票 <small>${steps.length ? '' : '還沒下條件 · '}依名次排序 · 共 ${hit.length} 檔</small></h2>
+        ${exportBar()}</div>
+      ${sorted.length ? comboList(sorted, baseMap)
+    : `<p class="hint">${state.date} 榜上沒有一檔同時符合這幾條。看上面的漏斗，掉到 0 的那一條就是最緊的。</p>`}
+      ${sorted.length ? '<p class="note cb-legend">▲ 收在線上、▼ 收在線下，MACD 看柱子在零軸上或下；RSI 那條尺是 0～100，細線在 30／50／70。</p>' : ''}
+    </section>
+    </div>
+    </div>
     <details class="card explain" data-fold="combo">
       <summary><h2>這一頁在看什麼 <small>以及不能拿它講什麼</small></h2></summary>
       <p class="note">每一排都是把爆量、均線、MACD、RSI 頁的同一個判斷借過來，算法與那幾頁一模一樣，

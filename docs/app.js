@@ -951,7 +951,7 @@ const GROUPING_KEY = 'stocktracker.grouping';
  * 排行頁的一句話。跟著篩選條件走：沒篩就講整個榜的集中度，篩過就講這一批的合計
  * 與它在榜上的份量——「佔榜上幾 %」是篩完之後唯一還對照得回大盤的數字。
  */
-function rankSay(picked, top, baseMap, baseDate) {
+function rankSay(picked, top, baseMap, baseDate, todayMap) {
   if (!picked.length) {
     return takeaway('目前的條件在這一天沒有命中任何一檔，把成交值門檻、分類或關鍵字放寬看看。',
       '依目前的篩選條件');
@@ -967,34 +967,79 @@ function rankSay(picked, top, baseMap, baseDate) {
   const top10 = num((sum(top.filter((s) => s.rank <= 10)) / boardValue) * 100);
   const share = num((pickValue / boardValue) * 100);
 
-  // 沒篩就講整個榜的集中度，篩過的第一件事是「這批有幾檔、佔榜上多少」
-  const stats = whole
-    ? [
-      { b: okuText(pickValue), span: `前 ${TOP} 大成交值`, cls: 'sm' },
-      { b: `${top10}%`, span: '前 10 大佔比', cls: 'sm' },
-      { b: pair(up, down), span: '漲 / 跌', cls: 'sm' },
-      { b: esc(biggest.name), span: `最大一檔 ${okuText(biggest.value)}`, cls: 'sm accent' },
-    ]
-    : [
-      { b: `${picked.length} 檔`, span: '符合條件', cls: 'sm' },
-      { b: okuText(pickValue), span: '合計成交值', cls: 'sm' },
-      { b: `${share}%`, span: `佔前 ${TOP} 大`, cls: 'sm' },
-      { b: pair(up, down), span: '漲 / 跌', cls: 'sm' },
-    ];
-
-  return takeaway(
-    `${whole ? `${state.date} 榜上前 ${TOP} 大` : `這批 ${picked.length} 檔`}成交值合計
+  const sentence = `${whole ? `${state.date} 榜上前 ${TOP} 大` : `這批 ${picked.length} 檔`}成交值合計
      <b>${okuText(pickValue)}</b>，${whole ? `其中前 10 大就吃掉 ${top10}%`
-      : `佔榜上前 ${TOP} 大的 ${share}%`}，最大的一檔是
+    : `佔榜上前 ${TOP} 大的 ${share}%`}，最大的一檔是
      <a class="accent" href="#/stock/${biggest.code}"><b>${esc(biggest.name)}</b>
       ${biggest.code}（${okuText(biggest.value)}）</a>；
      這批裡 ${tint(1, `${up} 檔收漲`)}、${tint(-1, `${down} 檔收跌`)}${baseDate && fresh
-      ? `，其中 ${fresh} 檔是對比 ${baseDate} 的新進榜` : ''}。`,
-    whole ? `${state.date} 全榜` : '依目前的篩選條件',
-    stats,
-    `合計與佔比算的都是畫面上這一批，改篩選條件會跟著重算。
-     成交值是買賣雙邊的總量、本身沒有方向，紅綠講的是收盤漲跌。`);
+    ? `，其中 ${fresh} 檔是對比 ${baseDate} 的新進榜` : ''}。`;
+  const note = `合計與佔比算的都是畫面上這一批，改篩選條件會跟著重算。
+     成交值是買賣雙邊的總量、本身沒有方向，紅綠講的是收盤漲跌。`;
+
+  // 沒篩就講整個榜的集中度，篩過的第一件事是「這批有幾檔、佔榜上多少」
+  const freshCell = baseDate
+    ? [{ b: `${fresh}<span class="unit">檔</span>`, span: `新進榜（對比 ${baseDate}）` }] : [];
+  const stats = whole
+    ? [
+      { b: `${okuText(pickValue)}`, span: `前 ${TOP} 大成交值` },
+      { b: `${top10}%`, span: '前 10 大佔比' },
+      { b: pair(up, down), span: '漲 / 跌' },
+      ...freshCell,
+      { b: okuText(biggest.value), span: '最大一檔', cls: 'accent',
+        sub: `${esc(biggest.name)} ${biggest.code}` },
+    ]
+    : [
+      { b: `${picked.length}<span class="unit">檔</span>`, span: '符合條件' },
+      { b: okuText(pickValue), span: '合計成交值' },
+      { b: `${share}%`, span: `佔前 ${TOP} 大` },
+      { b: pair(up, down), span: '漲 / 跌' },
+      ...freshCell,
+    ];
+  const cells = stats.map((x) => `<div class="stat">${x.sub ? `<small class="rk-sub">${x.sub}</small>` : ''}
+    <b class="${x.cls || ''}">${x.b}</b><span>${x.span}</span></div>`).join('');
+
+  return {
+    stats: `<div class="card rk-stats"><div class="stat-grid rk-stats__grid" style="--n:${stats.length}">${cells}</div></div>`,
+    side: `<section class="card rk-say">
+      <h2>一句話 <small>${whole ? `${esc(state.date)} 全榜` : '依目前的篩選條件'}</small></h2>
+      <p class="rk-say__text">${sentence}</p>
+      <p class="note">${note}</p>
+    </section>`,
+    movers: rankMovers(top, baseMap, baseDate, todayMap),
+  };
 }
+
+/**
+ * 名次跳最多／掉最多。不管篩選，一律拿整張榜算：跳升看今天前 200 名裡對比基準日升最多的，
+ * 掉落看基準日前 200 名裡今天掉最多的（今天的名次取自完整的前 300 名；掉出 300 名外的
+ * 不知道掉到哪，不列）。
+ */
+function rankMovers(top, baseMap, baseDate, todayMap) {
+  if (!baseDate || !baseMap.size) return '';
+  const ups = top
+    .map((s) => { const b = baseMap.get(s.code); return b ? { s, from: b.rank, to: s.rank, d: b.rank - s.rank } : null; })
+    .filter((x) => x && x.d > 0)
+    .sort((a, b) => b.d - a.d || a.to - b.to).slice(0, 5);
+  const downs = [...baseMap.values()]
+    .filter((b) => b.rank <= TOP)
+    .map((b) => { const t = todayMap.get(b.code); return t ? { s: t, from: b.rank, to: t.rank, d: b.rank - t.rank } : null; })
+    .filter((x) => x && x.d < 0)
+    .sort((a, b) => a.d - b.d || a.from - b.from).slice(0, 5);
+  const line = (x) => `<a class="rk-mv" href="#/stock/${x.s.code}">
+      <span class="rk-mv__name">${esc(x.s.name)}<i>${x.s.code}</i></span>
+      <span class="rk-mv__rank">${x.from} → ${x.to}</span>
+      <b class="${trend(x.d)}">${x.d > 0 ? '▲' : '▼'}${Math.abs(x.d)}</b></a>`;
+  const block = (title, list) => (list.length ? `<div class="rk-movers">
+      <h3>${title}</h3>${list.map(line).join('')}</div>` : '');
+  const body = block('名次跳最多', ups) + block('名次掉最多', downs);
+  return body ? `<section class="card rk-mvcard">
+      <h2>名次變化 <small>整張榜對比 ${esc(baseDate)}，不跟篩選</small></h2>${body}</section>` : '';
+}
+
+/** 排行頁的成交值欄：數字前面一條長條，看得出前幾名跟後面差多少 */
+const rankValueCol = (max) => col('成交值', 'minmax(8rem, 11rem)', 'w-num w-val',
+  (it) => `<i class="rk-bar"><i style="width:${Math.max(1, (it.s.value / max) * 100).toFixed(1)}%"></i></i>${fmtValue(it.s.value)}`);
 
 async function renderRank(view) {
   const baseDate = dateBack(state.baseline);
@@ -1004,6 +1049,7 @@ async function renderRank(view) {
     loadDaily(state.date), loadDaily(baseDate),
     loadInstiDay(state.date).catch(() => null)]);
   const baseMap = rankMap(base);
+  const todayMap = rankMap(today);
   const tags = instiTagMap(instiDay, state.instiMin);
   const amounts = instiAmountMap(instiDay);
   const top = today.stocks.filter((s) => s.rank <= TOP);
@@ -1046,12 +1092,16 @@ async function renderRank(view) {
       ${pickSelect}${sortSelect}${floorSelect}
       ${pills('baseline', BASELINES, state.baseline)}
     </div>
-    ${tools}
-    <div id="rank-say"></div>
-    <section class="card">
-      <h2>成交值前 ${TOP} 大 <small>${baseDate ? `名次變化 vs ${baseDate}` : '無比較基準'}</small></h2>
-      <div id="rank-list"></div>
-    </section>`;
+    <div id="rank-stats"></div>
+    <div class="rk-grid">
+      <div class="rk-side" id="rank-say"></div>
+      <section class="card rk-main">
+        <div class="rk-head"><h2>成交值前 ${TOP} 大 <small>${baseDate ? `名次變化 vs ${baseDate}` : '無比較基準'}</small></h2>
+          ${tools}</div>
+        <div id="rank-list"></div>
+      </section>
+      <div class="rk-mv-wrap" id="rank-mv"></div>
+    </div>`;
 
   const pickFilter = () => {
     const sel = state.sector;
@@ -1085,9 +1135,17 @@ async function renderRank(view) {
       .filter((s) => s.value >= state.floor * 1e8)
       .filter((s) => !q || s.code.toLowerCase().includes(q) || s.name.toLowerCase().includes(q))
       .sort((a, b) => sortKey(b) - sortKey(a));
-    const rows = stockList(picked.map((s) => ({
+    const items = picked.map((s) => ({
       s, base: baseMap.get(s.code), tag: tags.get(s.code), insti: amounts.get(s.code),
-    })));
+    }));
+    // 桌面版的成交值欄多一條長條，以這一批最大的一檔為滿格
+    const maxValue = picked.reduce((m, s) => Math.max(m, s.value), 0) || 1;
+    const rows = listOf(items,
+      (it) => stockRow(it.s, it.base, it.tag),
+      (list) => ({
+        cols: wideColumns(list).map((c) => (c === WIDE_COLS.value ? rankValueCol(maxValue) : c)),
+        href: (it) => `#/stock/${it.s.code}`,
+      }));
 
     const watchNote = state.sector === '!WATCH'
       ? `<p class="note">自選清單：<code id="watch-codes">${[...state.watch].sort().join(',')}</code>
@@ -1097,13 +1155,19 @@ async function renderRank(view) {
           而且<b>檔數沒有上限</b>。</p>`
       : '';
     setExport(`排行_${state.scope}_${state.date}.csv`,
-      ['名次', '代號', '名稱', '市場', '產業', '成交值(億)', '收盤', '漲跌%', '連續進榜天數'],
-      picked.map((s) => [s.rank, s.code, s.name, MARKET_TAGS[s.m] || '',
-        hasIndustry() ? industryOf(s.code) : '',
-        (s.value / 1e8).toFixed(2), s.close, s.changePct, s.streak || '']));
+      ['名次', '代號', '名稱', '市場', '產業', '成交值(億)', '收盤', '漲跌%', '外資(億)', '投信(億)', '連續進榜天數'],
+      picked.map((s) => {
+        const a = amounts.get(s.code);
+        return [s.rank, s.code, s.name, MARKET_TAGS[s.m] || '',
+          hasIndustry() ? industryOf(s.code) : '',
+          (s.value / 1e8).toFixed(2), s.close, s.changePct, a ? a.fo : '', a ? a.tr : '', s.streak || ''];
+      }));
     $('#rank-list').innerHTML =
       (picked.length ? rows : '<p class="hint">找不到符合的股票</p>') + watchNote;
-    $('#rank-say').innerHTML = rankSay(picked, top, baseMap, baseDate);
+    const say = rankSay(picked, top, baseMap, baseDate, todayMap);
+    $('#rank-stats').innerHTML = typeof say === 'string' ? '' : say.stats;
+    $('#rank-say').innerHTML = typeof say === 'string' ? say : say.side;
+    $('#rank-mv').innerHTML = typeof say === 'string' ? '' : say.movers;
 
     const copy = $('#copy-watch');
     if (copy) {
@@ -1453,19 +1517,30 @@ function structExtras(series, offset, k, s) {
   return out;
 }
 
-/** 四個階段 ×「近 1／3／5／10 日」的檔數矩陣，每一格都是可以按的選擇鈕 */
+/**
+ * 四個階段 ×「近 1／3／5／10 日」的檔數矩陣，每一格都是可以按的選擇鈕。
+ * 底色深淺照這一格在整張表裡的檔數（最多的一格最深），顏色跟著階段走：
+ * 回測中琥珀、守住／受阻紅、失敗綠，未回測不上色。
+ */
+const STRUCT_TONES = ['flat', 'accent', 'up', 'down'];
 function structMatrix(pool) {
+  const counts = STRUCT_PHASES.map((_, phase) =>
+    STRUCT_LOOKBACKS.map((d) => pool.filter((s) => structHit(s, phase, d)).length));
+  const max = Math.max(1, ...counts.flat());
   const head = STRUCT_LOOKBACKS.map((d) => `<div class="head">${structSpanLabel(d)}</div>`).join('');
   const body = STRUCT_PHASES.map((p, phase) => {
-    const cells = STRUCT_LOOKBACKS.map((d) => {
+    const cells = STRUCT_LOOKBACKS.map((d, j) => {
       const on = phase === state.structPhase && d === state.structDays;
-      const count = pool.filter((s) => structHit(s, phase, d)).length;
-      return `<button class="pill cell ${on ? 'active' : ''}" data-structphase="${phase}" data-structdays="${d}"
+      const count = counts[phase][j];
+      return `<button class="pill cell st-cell st-cell--${STRUCT_TONES[phase]} ${on ? 'active' : ''}"
+        style="--a:${(6 + (count / max) * 34).toFixed(0)}%" data-structphase="${phase}" data-structdays="${d}"
         aria-label="${structSpanLabel(d)}${esc(p.up)}">${count}</button>`;
     }).join('');
-    return `<div class="rowlab">${esc(structPhaseLabel(phase))}</div>${cells}`;
+    return `<div class="rowlab"><i class="st-dot st-dot--${STRUCT_TONES[phase]}"></i>${esc(structPhaseLabel(phase))}</div>${cells}`;
   }).join('');
-  return `<div class="matrix matrix--wide"><div class="rowlab"></div>${head}${body}</div>`;
+  return `<div class="matrix matrix--wide st-heat"><div class="rowlab st-heat__corner">階段</div>${head}${body}</div>
+    <p class="st-flow"><span>${state.structDir === 'down' ? '跌破前低' : state.structDir === 'up' ? '突破前高' : '突破前高／跌破前低'}</span>→
+      <span>${esc(structPhaseLabel(1))}</span>→<span>${esc(structPhaseLabel(2))}</span>→<span>或 ${esc(structPhaseLabel(3))}</span></p>`;
 }
 
 function structRow(code, meta, s) {
@@ -1499,7 +1574,7 @@ function structRow(code, meta, s) {
  *
  * 產業是可丟的那一欄（窄一點的桌面會先捨它），其餘都是這一頁的主詞。
  */
-const structList = (hits) => listOf(hits,
+const structList = (hits, gapMax = Math.max(0.01, ...hits.map((s) => (s.ref ? Math.abs(s.close / s.ref - 1) * 100 : 0)))) => listOf(hits,
   (s) => structRow(s.code, s.meta, s),
   () => ({
     href: (s) => `#/structure/${s.code}`,
@@ -1512,9 +1587,13 @@ const structList = (hits) => listOf(hits,
       col('收盤', W.price, 'w-num', (s) => cellNum(s.close)),
       col('漲跌%', W.pct, 'w-num', (s) => widePct(s.chg)),
       col('前高／前低', W.price, 'w-num', (s) => cellNum(s.ref)),
-      col('離', W.pct, 'w-num',
-        (s) => widePct(s.ref ? (s.close / s.ref - 1) * 100 : null)),
-      col('狀態', W.note, 'w-num w-streak', (s) => esc(structPhaseText(s))),
+      col('離', 'minmax(7rem, 9rem)', 'w-num', (s) => {
+        const gap = s.ref ? (s.close / s.ref - 1) * 100 : null;
+        if (gap === null) return '—';
+        return `<i class="st-gap"><i class="${trend(gap)}" style="width:${Math.max(2, (Math.abs(gap) / gapMax) * 100).toFixed(1)}%"></i></i>${widePct(gap)}`;
+      }),
+      col('狀態', 'minmax(7rem, 1.1fr)', 'w-streak',
+        (s) => `<i class="st-tag${s.pdays === 0 ? ' is-new' : ''}">${esc(structPhaseText(s))}</i>`),
       col('突破後', W.days, 'w-num',
         (s) => (s.phase === 3 ? '—' : `第 ${s.age + 1} 天`)),
       col('趨勢', W.kind, 'w-num', (s) => STRUCT_TRENDS[s.trend]),
@@ -1569,6 +1648,8 @@ async function renderStructure(view, code) {
   const days = state.structDays;
   const counts = STRUCT_PHASES.map((_, phase) => pool.filter((s) => structHit(s, phase, days)).length);
   const trends = [1, 0, -1].map((t) => pool.filter((s) => s.trend === t).length);
+  const trendTotal = trends[0] + trends[1] + trends[2];
+  const pctOf = (n) => `${num((n / (trendTotal || 1)) * 100, 0)}%`;
   const inds = [{ value: '', label: '全部電子' }]
     .concat(index.industries.map((name) => ({ value: name, label: name })));
   const picked = [
@@ -1577,21 +1658,32 @@ async function renderStructure(view, code) {
   ].filter(Boolean).join('、');
 
   view.innerHTML = `
-    <div class="controls">${pills('structk', STRUCT_KS, k)}${pills('structdir', STRUCT_DIRS, state.structDir)}</div>
-    <div class="controls">${pills('structind', inds, state.structInd)}</div>
-    <section class="card">
-      <h2>走到哪一步了 <small>${esc(picked)}　${pool.length} 檔裡 ${live} 檔有結構</small></h2>
+    <div class="controls st-ctrl">${pills('structk', STRUCT_KS, k)}${pills('structdir', STRUCT_DIRS, state.structDir)}
+      <div class="st-ctrl__ind">${pills('structind', inds, state.structInd)}</div></div>
+    <div class="st-grid">
+    <section class="card st-mx">
+      <h2>走到哪一步了 <small>${esc(picked)}　${pool.length} 檔裡 ${live} 檔有結構 · 點一格就列那一格</small></h2>
       <div class="matrix-box">${structMatrix(pool)}</div>
       ${live ? '' : `<p class="note">這一天還在暖身：樞紐要連續 ${2 * k + 1} 根 K 棒才確認得了，
         四價從 ${index.dates[0]} 起才有，所以前 ${2 * k} 個交易日一定是空的。</p>`}
     </section>
-    <div class="card"><div class="stat-grid">
-      <div class="stat"><b>${counts[0]}</b><span>${esc(structSpanLabel(days))}${esc(structPhaseLabel(0))}</span></div>
-      <div class="stat"><b>${counts[1]}</b><span>${esc(structSpanLabel(days))}${esc(structPhaseLabel(1))}</span></div>
-      <div class="stat"><b class="up">${counts[2]}</b><span>${esc(structSpanLabel(days))}${esc(structPhaseLabel(2))}</span></div>
-      <div class="stat"><b class="down">${counts[3]}</b><span>${esc(structSpanLabel(days))}${esc(structPhaseLabel(3))}</span></div>
-      <div class="stat stat--wide"><b>${trends[0]} / ${trends[1]} / ${trends[2]}</b><span>趨勢 上升／震盪／下降</span></div>
-    </div></div>
+    <section class="card st-trend">
+      <h2>趨勢 <small>${trendTotal} 檔 · 上升／震盪／下降</small></h2>
+      ${trendTotal ? `<div class="st-ratio">${[0, 1, 2].map((i) => `<i class="st-ratio--${['up', 'flat', 'down'][i]}"
+        style="flex:${trends[i]}" title="${['上升', '震盪', '下降'][i]} ${trends[i]}"></i>`).join('')}</div>
+      <div class="st-ratio__lab"><span class="up">上升 <b>${trends[0]}</b></span><span>震盪 <b>${trends[1]}</b></span>
+        <span class="down">下降 <b>${trends[2]}</b></span></div>` : ''}
+      <p class="note st-trend__say">趨勢看樞紐高低點怎麼排：高點與低點一路墊高是上升、一路降低是下降，其他算震盪。${trendTotal
+    ? `${esc(picked)}現在上升 ${pctOf(trends[0])}、震盪 ${pctOf(trends[1])}、下降 ${pctOf(trends[2])}；
+      ${esc(structSpanLabel(days))}走進${esc(structPhaseLabel(2))}的 ${counts[2]} 檔、${esc(structPhaseLabel(3))}的 ${counts[3]} 檔。` : ''}</p>
+      <div class="stat-grid stat-grid--4">
+        <div class="stat"><b>${counts[0]}</b><span>${esc(structSpanLabel(days))}${esc(structPhaseLabel(0))}</span></div>
+        <div class="stat"><b class="accent">${counts[1]}</b><span>${esc(structSpanLabel(days))}${esc(structPhaseLabel(1))}</span></div>
+        <div class="stat"><b class="up">${counts[2]}</b><span>${esc(structSpanLabel(days))}${esc(structPhaseLabel(2))}</span></div>
+        <div class="stat"><b class="down">${counts[3]}</b><span>${esc(structSpanLabel(days))}${esc(structPhaseLabel(3))}</span></div>
+      </div>
+    </section>
+    </div>
     <section class="card">
       <h2>${esc(structSpanLabel(state.structDays))}${esc(structPhaseLabel(state.structPhase))}
         <small>${hits.length} 檔，剛走進這個階段的排前面</small></h2>
