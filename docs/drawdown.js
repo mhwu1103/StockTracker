@@ -223,18 +223,40 @@ function row(r) {
   </a>`;
 }
 
+/** 上面四格。只用這一頁原本就有的三條線（30／50／70%），不另設門檻 */
 function summaryHtml() {
   const R = state.res;
   const T = R.taiex;
-  return `<h2>${ymd(R.from)} ～ ${ymd(R.to)} <small>${R.days} 個交易日 · ${R.all} 檔</small></h2>
-    <div class="stat-grid">
-      ${T ? `<div class="stat"><b class="${dir(T.dd)}">${pct(T.dd)}</b><span>加權指數最大回落（${md(T.hd)} → ${md(T.ld)}）</span></div>` : ''}
-      <div class="stat"><b>${R.d30}</b><span>最大回落超過 30%</span></div>
-      <div class="stat"><b>${R.d50}</b><span>超過 50%</span></div>
-      <div class="stat"><b>${R.d70}</b><span>超過 70%</span></div>
-    </div>
-    <p class="note">${T ? `加權指數期間 ${pct(T.ret, 0)}，結束日離期間高點（${md(T.pd)}）${pct(T.cur)}。` : ''}
-      很多股票的低點擠在同一天，多半是跟著大盤一起跌；低點在最近、而且沒反彈的，才是還沒止跌的。</p>`;
+  const cell = (b, span, sub = '', cls = '') => `<div class="stat">${sub ? `<small class="rk-sub">${sub}</small>` : ''}
+    <b class="${cls}">${b}</b><span>${span}</span></div>`;
+  const n = (v) => `${v.toLocaleString('zh-TW')}<span class="unit">檔</span>`;
+  return `<div class="stat-grid stat-grid--4">
+      ${T ? cell(pct(T.dd), '加權指數最大回落', `${md(T.hd)} → ${md(T.ld)}`, dir(T.dd)) : ''}
+      ${cell(n(R.d30), '最大回落超過 30%', `共 ${R.all.toLocaleString('zh-TW')} 檔`)}
+      ${cell(n(R.d50), '超過 50%')}
+      ${cell(n(R.d70), '超過 70%', '', 'down')}
+    </div>`;
+}
+
+/** 右邊那張：一句話＋回落分佈（全市場，同樣是 30／50／70 那三條線切的四段） */
+function sayHtml() {
+  const R = state.res;
+  const T = R.taiex;
+  const bins = [
+    { label: '0～30%', n: R.all - R.d30 },
+    { label: '30～50%', n: R.d30 - R.d50 },
+    { label: '50～70%', n: R.d50 - R.d70 },
+    { label: '70% 以上', n: R.d70 },
+  ];
+  const max = Math.max(1, ...bins.map((x) => x.n));
+  return `<h2>一句話 <small>${ymd(R.from)} ～ ${ymd(R.to)} · ${R.days} 個交易日</small></h2>
+    <p class="dd-say__text">${T ? `加權指數期間 <span class="${dir(T.ret)}">${pct(T.ret, 0)}</span>，結束日離期間高點（${md(T.pd)}）
+      <span class="${dir(T.cur)}">${pct(T.cur)}</span>。` : ''}很多股票的低點擠在同一天，多半是跟著大盤一起跌；
+      <b>低點在最近、而且沒反彈的</b>，才是還沒止跌的。</p>
+    <div class="dd-dist"><h3>最大回落分佈 <small>全市場 ${R.all.toLocaleString('zh-TW')} 檔</small></h3>
+      ${bins.map((x) => `<div class="dd-dist__row"><span>${x.label}</span>
+        <i class="dd-dist__bar"><i style="width:${((x.n / max) * 100).toFixed(1)}%"></i></i><b>${x.n.toLocaleString('zh-TW')}</b></div>`).join('')}
+    </div>`;
 }
 
 function explain() {
@@ -244,15 +266,52 @@ function explain() {
   return '期間內先出現的高點，到它之後最低的那一天跌了多少——高點買進、抱到最低，最慘會賠多少。';
 }
 
+const wide = window.matchMedia('(min-width: 1024px)');
+
+/** 桌面版的一列：一件事一欄，回落幅度加一條長條（滿格 = 100%） */
+function wideRow(r) {
+  const cur = state.tab === 'cur';
+  const val = cur ? r.cur : r.dd;
+  const span = cur ? `${md(r.pd)} ${num(r.pp)}` : `高 ${md(r.hd)} ${num(r.hp)} → 低 ${md(r.ld)} ${num(r.lp)}`;
+  const last = cur ? `<span class="${dir(r.ret)}">${pct(r.ret, 0)}</span>`
+    : (r.reb > 0 ? `<span class="up">${pct(r.reb, 0)}</span>` : '就在低點');
+  return `<a class="row dd-wrow" href="index.html#/stock/${esc(r.c)}">
+    <span class="dd-no">${r.no}</span>
+    <span class="dd-name"><b>${esc(r.n || r.c)}</b><i>${esc(r.c)} · ${esc(r.mk)}</i></span>
+    <span class="dd-ind">${esc(r.ind || '—')}</span>
+    <span class="dd-span">${span}</span>
+    <span class="dd-val"><i class="dd-bar"><i style="width:${Math.min(100, Math.abs(val)).toFixed(1)}%"></i></i><b class="${dir(val)}">${pct(val)}</b></span>
+    <span class="dd-num">${num(r.cl)}</span>
+    <span class="dd-num">${last}</span>
+  </a>`;
+}
+
+function wideHead() {
+  const cur = state.tab === 'cur';
+  const endLabel = state.res.to === state.data.asof ? '現價' : `${md(state.res.to)} 收`;
+  return `<div class="dd-whead"><span>#</span><span>名稱</span><span>產業</span>
+    <span>${cur ? '期間高點' : '高點 → 低點'}</span><span class="dd-num">${cur ? '距高點' : '最大回落'} ▼</span>
+    <span class="dd-num">${endLabel}</span><span class="dd-num">${cur ? '期間' : '低點起'}</span></div>`;
+}
+
+/** 清單卡標題旁那一小句 */
+function explainShort() {
+  if (state.tab === 'cur') return '結束日離期間最高點多遠';
+  if (state.tab === 'low') return `期間最低點落在最後 ${state.data.newLow} 個交易日`;
+  return '期間內先出現的高點，到它之後最低那一天跌了多少';
+}
+
 function listHtml() {
   const xs = filtered();
   const shown = xs.slice(0, PAGE * state.more);
   const rest = xs.length - shown.length;
   const q = state.q.trim();
   const head = q ? `<p class="note">搜尋「${esc(q)}」：${xs.length} 檔（不套用上面的篩選；名次是全市場的）</p>`
-    : `<p class="note">共 ${xs.length} 檔。</p>`;
-  return `${head}
-    ${shown.length ? shown.map(row).join('') : `<p class="hint">${q ? '找不到這檔股票（期間開始後才上市、或長期停牌的不列）。' : '沒有符合條件的股票。'}</p>`}
+    : `<p class="note dd-count">共 ${xs.length} 檔。</p>`;
+  const body = shown.length
+    ? (wide.matches ? `<div class="dd-wtable">${wideHead()}${shown.map(wideRow).join('')}</div>` : shown.map(row).join(''))
+    : `<p class="hint">${q ? '找不到這檔股票（期間開始後才上市、或長期停牌的不列）。' : '沒有符合條件的股票。'}</p>`;
+  return `${head}${body}
     ${rest > 0 ? `<button class="cyc-morebtn" data-more="1">再列 ${Math.min(PAGE, rest)} 檔（還有 ${rest}）</button>` : ''}`;
 }
 
@@ -262,6 +321,8 @@ function renderList() {
 
 function renderResults() {
   $('#dd-sum').innerHTML = summaryHtml();
+  $('#dd-say').innerHTML = sayHtml();
+  $('#dd-title').innerHTML = `${esc(TABS.find((t) => t.value === state.tab).label)} <small>${esc(explainShort())}</small>`;
   $('#dd-explain').textContent = explain() + (state.liq === 'liq' ? '「成交熱門」是近期常進成交值前段班的股票（看最新一天）。' : '');
   renderList();
 }
@@ -271,26 +332,34 @@ function render() {
   $('#meta').textContent = `最新收盤 ${d.asof}`;
   const inds = [...new Set(Object.values(d.meta).map((m) => m[1]).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'zh-Hant'));
   $('#view').innerHTML = `
-  <section class="card">
+  <section class="card dd-period">
     <div class="cond"><b>期間</b>${pills('range', RANGES, state.range)}</div>
-    <div class="cond"><b>起訖</b>
-      <input id="dd-start" type="date" min="${d.first}" max="${d.asof}" value="${state.start}" style="min-width:0;flex:1 1 0">
+    <div class="cond dd-dates"><b>起訖</b>
+      <input id="dd-start" type="date" min="${d.first}" max="${d.asof}" value="${state.start}">
       <span>～</span>
-      <input id="dd-end" type="date" min="${d.first}" max="${d.asof}" value="${state.end}" style="min-width:0;flex:1 1 0">
+      <input id="dd-end" type="date" min="${d.first}" max="${d.asof}" value="${state.end}">
     </div>
+    <div class="controls cyc-tabs dd-tabs">${pills('tab', TABS, state.tab)}</div>
   </section>
-  <section class="card" id="dd-sum"></section>
-  <section class="card">
-    <div class="controls cyc-tabs">${pills('tab', TABS, state.tab)}</div>
-    <div class="cond"><b>搜尋</b><input id="dd-q" type="search" inputmode="search" placeholder="代號或名稱，例如 2330、台積電"
-      value="${esc(state.q)}" autocomplete="off" style="flex:1 1 auto;min-width:0"></div>
-    <div class="cond"><b>市場</b>${pills('mk', MARKETS, state.mk)}</div>
-    <div class="cond"><b>流動性</b>${pills('liq', LIQS, state.liq)}</div>
-    <div class="cond"><b>產業</b><select id="dd-ind"><option value="">全部產業</option>${inds
-      .map((x) => `<option value="${esc(x)}" ${x === state.ind ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></div>
-    <p class="note" id="dd-explain"></p>
-  </section>
-  <section class="card" id="dd-list"></section>`;
+  <section class="card dd-sum" id="dd-sum"></section>
+  <div class="dd-grid">
+    <section class="card dd-main">
+      <div class="dd-head">
+        <h2 id="dd-title"></h2>
+        <div class="dd-filters">
+          <input id="dd-q" type="search" inputmode="search" placeholder="代號或名稱，例如 2330、台積電"
+            value="${esc(state.q)}" autocomplete="off" aria-label="搜尋">
+          <div class="cond"><b>市場</b>${pills('mk', MARKETS, state.mk)}</div>
+          <div class="cond"><b>流動性</b>${pills('liq', LIQS, state.liq)}</div>
+          <select id="dd-ind" aria-label="產業"><option value="">全部產業</option>${inds
+    .map((x) => `<option value="${esc(x)}" ${x === state.ind ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>
+        </div>
+      </div>
+      <div id="dd-list"></div>
+      <p class="note" id="dd-explain"></p>
+    </section>
+    <section class="card dd-say" id="dd-say"></section>
+  </div>`;
   renderResults();
 }
 
@@ -382,6 +451,7 @@ async function main() {
   }
   bind();
   render();
+  wide.addEventListener('change', () => renderList());
 }
 
 main();
