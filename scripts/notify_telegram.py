@@ -13,6 +13,10 @@
                網站上的自選股存在瀏覽器裡，不會自動同步到這裡，要自己把清單設成
                secret（刻意不寫進 repo：那會讓「誰在看哪幾檔」永久留在 git 歷史裡）。
 
+每天另外一則「明天要做的事」（三套策略合併，跟網站「今天」首頁同一套判斷）：多空、明天開盤買進、
+賣出（抱滿 20 天、處置結束）、持股與空位；三套帳裡正在抱的股票碰到明天開始處置、7 天內除權息或
+法說、近 3 個交易日公布財報時多一行。
+
 用法：
     python scripts/notify_telegram.py             # 只在有當日新資料時發送
     python scripts/notify_telegram.py --dry-run   # 只印出訊息，不發送（不需要金鑰）
@@ -713,6 +717,143 @@ def build_watch_message(payload: dict, prev: dict, codes: list, site_url: str = 
     return finish(lines)
 
 
+# --------------------------------------------------------------------------- #
+# 明天要做的事（三套策略）。判斷照 docs/today.js 的 paintActions，兩邊要講同一件事
+# --------------------------------------------------------------------------- #
+STRATS = [("a", "動能＋營收創高"), ("b", "好財報＋開高"), ("c", "處置期間")]
+AHEAD_DAYS = 7              # 除權息、法說「快到了」：往後幾個日曆日內
+FRESH_DAYS = 3              # 財報「剛公布」：最近幾個交易日
+UNSURE_DAYS = 10            # 下一個交易日是估的時候，處置結束日落在這幾天內的也列出來（連假）
+
+
+def md(d: str) -> str:
+    return f"{int(d[5:7])}/{int(d[8:10])}" if d else ""
+
+
+def add_days(d: str, n: int) -> str:
+    from datetime import date, timedelta
+    return (date.fromisoformat(d) + timedelta(days=n)).isoformat()
+
+
+def next_trade_day(latest: str, disposal, strategy) -> tuple:
+    """(下一個交易日, 是否確定)。交易所排好的處置起始日最準，都沒有就取下一個平日（不知道國定假日）。"""
+    from datetime import date
+    first = (disposal or {}).get("today") or []
+    if disposal and disposal.get("asof") == latest and first and first[0].get("from"):
+        return first[0]["from"], True
+    sig_c = ((strategy or {}).get("c") or {}).get("signals") or []
+    if sig_c and sig_c[0].get("fr") and sig_c[0]["fr"] > latest:
+        return sig_c[0]["fr"], True
+    d = add_days(latest, 1)
+    while date.fromisoformat(d).weekday() >= 5:
+        d = add_days(d, 1)
+    return d, False
+
+
+def strategy_events(holdings: dict, latest: str, next_day: str, disposal, dates: list) -> list:
+    """三套帳裡正在抱的股票，明天開始處置、7 天內除權息或法說、近 3 個交易日公布財報。"""
+    if not holdings:
+        return []
+    until = add_days(latest, AHEAD_DAYS)
+    i = dates.index(latest) if latest in dates else len(dates) - 1
+    fresh_from = dates[max(0, i - FRESH_DAYS + 1)] if dates else latest
+    events = _json_or_none(twse.DATA_DIR / "events" / "page.json") or {}
+    ex = {}
+    for year in {latest[:4], until[:4]}:
+        for code, rows in (_json_or_none(twse.DATA_DIR / "exright" / f"{year}.json") or {}).items():
+            ex.setdefault(code, []).extend(rows)
+    out = []
+    for code, name in holdings.items():
+        tags = []
+        dsp = next((x for x in (disposal or {}).get("today") or [] if x["c"] == code), None)
+        if dsp:
+            tags.append(f"明天開始處置 {md(dsp['from'])}～{md(dsp['to'])}")
+        e = next((d for d, _ in sorted(ex.get(code, [])) if latest < d <= until), None)
+        if e:
+            tags.append(f"{md(e)} 除權息" + ("（明天）" if e == next_day else ""))
+        fin = next((x for x in events.get("fin") or [] if x["c"] == code and x["d"] >= fresh_from), None)
+        if fin:
+            g = fin.get("g")
+            g = f"淨利年增 {g:+.0f}%" if isinstance(g, (int, float)) else (g or "")
+            tags.append(f"{md(fin['d'])} 公布 {fin.get('q') or ''} 財報" + (f"，{g}" if g else ""))
+        conf = next((x for x in events.get("conf") or [] if x["c"] == code and latest < x["d"] <= until), None)
+        if conf:
+            tags.append(f"{md(conf['d'])} 法說")
+        if tags:
+            out.append(f"• {code} {escape(tidy(name))}：{'；'.join(tags)}")
+    return out
+
+
+def build_strategy_message(date_iso: str, dates: list, site_url: str = "") -> str | None:
+    """三套策略合併的一則：多空、明天買、明天賣、持股與空位、持股事件。strategy.json 不是這一天就不發。"""
+    strategy = _json_or_none(twse.DATA_DIR / "strategy.json")
+    if not strategy or strategy.get("d") != date_iso:
+        return None
+    disposal = _json_or_none(twse.DATA_DIR / "disposal.json")
+    next_day, sure = next_trade_day(date_iso, disposal, strategy)
+    regime = strategy.get("regime") or {}
+    bear = bool(regime) and not regime.get("bull")
+
+    lines = [f"<b>📋 明天要做的事 · {date_iso} 收盤後</b>"]
+    if regime:
+        lines.append(f"{'🔴 空頭' if bear else '🟢 多頭'}：0050 距 {regime.get('ma')} 日線 "
+                     f"{regime.get('gap', 0):+.1f}%，{regime.get('since')} 起"
+                     + ("。前兩套不買新股" if bear else ""))
+    held_all = {}
+    for key, label in STRATS:
+        d = strategy if key == "a" else strategy.get(key)
+        if not d or not d.get("live"):
+            continue
+        is_c = key == "c"
+        live = d["live"]
+        held = live.get("holdings") or [] if live.get("started") else []
+        sigs = d.get("signals") or []
+        rule = d.get("rule") or strategy.get("rule") or {}
+        slots = rule.get("slots") or 0
+        free = d.get("free") if d.get("free") is not None else max(0, slots - len(held))
+
+        if not is_c and bear:
+            buy = "空頭，不買" + (f"（今天 {len(sigs)} 檔訊號都不買）" if sigs else "")
+        else:
+            picks = [f"{s['c']} {escape(tidy(s['n']))}" for s in sigs if s.get("buy")]
+            buy = "、".join(picks) if picks else ("有訊號，但空位都滿了" if sigs else "沒有訊號")
+
+        soonest = None
+        if is_c and not sure:
+            soon = sorted(h["to"] for h in held
+                          if h.get("to") and next_day < h["to"] <= add_days(date_iso, UNSURE_DAYS))
+            soonest = soon[0] if soon else None
+        reasons = {}
+        for h in held:
+            held_all[h["c"]] = h.get("n") or h["c"]
+            if is_c:
+                if h.get("sell") == "open":
+                    why = "開盤賣：昨天跌停沒賣掉"
+                elif h.get("to") and h["to"] <= next_day:
+                    why = "處置結束，收盤賣"
+                elif soonest and h.get("to") == soonest:
+                    why = f"{md(h['to'])} 處置結束，那天收盤賣；中間若休市就是明天"
+                else:
+                    why = ""
+            else:
+                why = f"抱滿 {rule.get('hold') or 20} 天，開盤賣" if h.get("left") is not None and h["left"] <= 1 else ""
+            if why:
+                reasons.setdefault(why, []).append(f"{h['c']} {escape(tidy(h.get('n') or h['c']))}")
+        sell = "；".join(f"{'、'.join(v)}（{w}）" for w, v in reasons.items()) or "沒有"
+        state = "不看多空" if is_c else ("空頭停手" if bear else "多頭")
+        lines += ["", f"<b>{label}</b>　{state} · 持股 {len(held)} · 空位 {free}/{slots}",
+                  f"買進：{buy}", f"賣出：{sell}"]
+
+    ev = strategy_events(held_all, date_iso, next_day, disposal, dates)
+    if ev:
+        lines += ["", "<b>持股要留意</b>"] + ev
+    if not sure:
+        lines += ["", f"<i>明天估為 {md(next_day)}（不知道國定假日）。</i>"]
+    if site_url:
+        lines += ["", f'<a href="{escape(site_url.rstrip("/"))}/strategy.html">三套策略 →</a>']
+    return "\n".join(lines)
+
+
 def send(token: str, chat_id: str, text: str, retries: int = 3) -> None:
     payload = {
         "chat_id": chat_id,
@@ -786,6 +927,14 @@ def main() -> int:
     money = build_money_message(date_iso, scope_name, insti_rows, flow)
     if money:
         messages.append(money)
+
+    # 只推全部範圍時才發策略那一則（策略不分上市上櫃）
+    if args.scope == "all":
+        plan = build_strategy_message(date_iso, dates, site_url)
+        if plan:
+            messages.append(plan)
+        else:
+            print(f"strategy.json 不是 {date_iso} 的，這次不發「明天要做的事」。")
 
     if codes:
         on_board = {s["code"] for s in payload["stocks"] if s["rank"] <= twse.STREAK_RANK}
