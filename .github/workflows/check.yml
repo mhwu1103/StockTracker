@@ -8,6 +8,7 @@ on:
       - "docs/*.js"
       - "docs/*.css"
       - "scripts/**.py"
+      - "tests/**.py"
       - "requirements.txt"
       - ".github/workflows/daily.yml"
       - ".github/workflows/check.yml"
@@ -74,3 +75,10 @@ jobs:
 
       - name: 排程腳本的套件齊全
         run: python scripts/check_imports.py
+
+      # 技術指標、還原除權息、連續進榜接續、寫檔前的內容檢查：算錯了畫面上看不出來的那幾個地方。
+      # 全部用寫死的小序列，不讀 docs/data。pytest 只有這裡要，不放進 requirements.txt（排程用不到）
+      - name: 固定答案的測試
+        run: |
+          pip install pytest
+          python -m pytest tests -q
