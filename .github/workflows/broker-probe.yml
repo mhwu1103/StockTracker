@@ -1,0 +1,53 @@
+name: 券商分點 runner 探測（測試分支，不併 main）
+
+# 只在推這個測試分支時跑：確認 GitHub 的 runner 抓不抓得到證交所與櫃買的分點日報。
+on:
+  push:
+    branches: [test/broker-runner]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  twse:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: probe
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install requests ddddocr
+      # 20 檔、每檔間隔 1.5 秒：看驗證碼過不過、會不會被 403 擋、一檔多久
+      - name: 證交所 bsr
+        run: |
+          python probe/probe_twse.py 2330 2317 2454 2603 2881 2882 2891 2303 2308 2382 \
+            3231 2357 6669 3711 2412 1301 2002 2886 2609 3008 | tee twse.json
+          echo '### 證交所' >> "$GITHUB_STEP_SUMMARY"; cat twse.json | cut -c1-600 >> "$GITHUB_STEP_SUMMARY"
+
+  tpex:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: probe
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: |
+          pip install playwright
+          python -m playwright install --with-deps chromium
+      # Turnstile 在無視窗下拿不到 token，所以用 xvfb 開有視窗的 chromium；也順便試一次無視窗當對照
+      - name: 櫃買 brokerBS（xvfb 有視窗）
+        run: |
+          xvfb-run -a python probe/probe_tpex.py 6488 8299 3105 5274 3529 | tee tpex.json
+          echo '### 櫃買（xvfb）' >> "$GITHUB_STEP_SUMMARY"; cut -c1-600 tpex.json >> "$GITHUB_STEP_SUMMARY"
+      - name: 櫃買 brokerBS（無視窗對照）
+        continue-on-error: true
+        run: |
+          python probe/probe_tpex.py --headless 6488 | tee tpex_headless.json
+          echo '### 櫃買（無視窗）' >> "$GITHUB_STEP_SUMMARY"; cut -c1-600 tpex_headless.json >> "$GITHUB_STEP_SUMMARY"
