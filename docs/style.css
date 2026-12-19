@@ -3511,3 +3511,130 @@ a.today-stock:hover { color: var(--accent); }
 .val-defs dt { font-weight: 700; margin-top: 10px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .val-defs dd { margin: 4px 0 0; color: var(--muted); line-height: 1.6; }
 .val-defs dd b { color: var(--text); }
+
+/* ---------- 個股頁：一檔股票的所有資訊（app.js 的 renderStock） ---------- */
+/* 頁頂的錨點列：點了捲到那一段。手機黏在頁首下面（top 由 app.js 量頁首高度後填），
+   桌面黏在窗格上緣（跟 .thead 一樣往上推一個窗格留白） */
+.stock-anchors {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  gap: 4px;
+  margin: -12px -12px 12px;
+  padding: 6px 12px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  background: var(--bg);
+  border-bottom: 1px solid var(--line);
+}
+.stock-anchors::-webkit-scrollbar { display: none; }
+.stock-anchor {
+  flex: none;
+  min-height: 32px;
+  padding: 4px 10px;
+  font: inherit;
+  font-size: 13px;
+  color: var(--muted);
+  background: none;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  cursor: pointer;
+}
+.stock-anchor:hover { color: var(--text); border-color: var(--line); }
+@media (min-width: 1024px) {
+  .stock-anchors {
+    top: calc(-1 * var(--pane-pad));
+    margin: calc(-1 * var(--pane-pad)) auto 14px;
+    padding: 8px 0;
+  }
+}
+
+.stock-head__top { display: flex; align-items: center; gap: 10px; padding: 12px 14px 0; }
+.stock-head__top h2 { flex: 1; min-width: 0; margin: 0; font-size: 18px; }
+.stock-head__top h2 small { color: var(--muted); font-size: 13px; font-weight: 400; margin-left: 4px; }
+.stock-head__top .pill { flex: none; }
+.stock-head__quote { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 0; padding: 6px 14px 10px; }
+.stock-head__close { font-size: 24px; font-variant-numeric: tabular-nums; }
+.stock-head__quote em { font-style: normal; font-weight: 600; font-variant-numeric: tabular-nums; }
+.stock-head__quote em.up { color: var(--up); }
+.stock-head__quote em.down { color: var(--down); }
+.stock-head__meta { font-size: 13px; color: var(--muted); }
+.stock-badges { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0 14px 10px; }
+.stock-badge {
+  --tone: var(--muted);
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--tone);
+  background: color-mix(in srgb, var(--tone) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--tone) 35%, transparent);
+}
+.stock-badge--warn { --tone: var(--star1); }
+.stock-badge--accent { --tone: var(--accent); }
+.stock-badge--up { --tone: var(--up); }
+.stock-badge--down { --tone: var(--down); }
+.stock-links { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 0; margin: 0; padding: 8px 14px 10px; font-size: 12px; color: var(--muted); border-top: 1px solid var(--line); }
+.stock-links span { margin-right: 2px; }
+.stock-links .linky { border: 1px solid var(--line); color: var(--accent); }
+
+#sec-kline > .controls,
+#sec-kline > .kline-pills,
+#sec-struct > .controls,
+.stock-sec .card > .controls { padding: 10px 14px 0; margin-bottom: 8px; }
+/* 手機第一屏要看得到 K 線：期間、週期、指標三組按鈕擠成兩排，按鈕小一號；
+   「這檔在其他頁」那排不折行、改橫捲 */
+@media (max-width: 767px) {
+  #sec-kline .kline-pills { gap: 6px 10px; }
+  #sec-kline .kline-pills .pill { min-height: 30px; padding: 4px 9px; font-size: 13px; }
+  .stock-links { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; white-space: nowrap; }
+  .stock-links::-webkit-scrollbar { display: none; }
+  .stock-head__top { padding-top: 10px; }
+  .stock-head__quote { padding-bottom: 8px; }
+}
+.stock-more { border-top: 1px solid var(--line); }
+.stock-more > summary { cursor: pointer; padding: 10px 14px; font-size: 12px; color: var(--accent); }
+.stock-more > .note:first-of-type { border-top: 0; }
+
+/* 規則判定三行 */
+.judge-row { padding: 10px 14px 0; border-bottom: 1px solid var(--line); }
+.judge-row:last-child { border-bottom: 0; }
+.judge-row h3 { margin: 0 0 6px; font-size: 14px; display: flex; align-items: center; gap: 4px; }
+.judge-row h3 .linky { color: var(--accent); }
+.judge-row .note { margin: 0 -14px; }
+.judge-list { list-style: none; margin: 0; padding: 0 0 6px; }
+.judge-list li { padding: 3px 0; font-size: 13px; line-height: 1.55; }
+.judge-who { color: var(--muted); margin-right: 8px; font-size: 12px; }
+.judge-detail { display: block; color: var(--muted); font-size: 12px; }
+.judge-tone--exit { color: var(--side); }
+.judge-tone--buy { color: var(--star1); }
+.judge-tone--hold { color: var(--accent); }
+.judge-tone--na { color: var(--muted); }
+.judge-chips { margin: 0; padding: 0 0 8px; font-size: 12px; display: flex; flex-wrap: wrap; gap: 4px; }
+.judge-chips .chip { margin: 0; padding: 1px 8px; border: 1px solid var(--line); border-radius: 999px; }
+.judge-chips em { font-style: normal; margin-right: 4px; }
+.judge-chips em.up { color: var(--up); }
+.judge-chips em.down { color: var(--down); }
+.judge-line { margin: 0; padding: 0 0 8px; font-size: 13px; line-height: 1.6; }
+.judge-muted { color: var(--muted); }
+.judge-mk > summary { cursor: pointer; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 2px 0 8px; font-size: 13px; }
+.judge-tally { display: inline-flex; align-items: center; gap: 4px; font-variant-numeric: tabular-nums; }
+.judge-tally .gy-mark { margin-left: 4px; }
+.judge-more { color: var(--accent); font-size: 12px; margin-left: auto; }
+.judge-mk .gy-steps { padding: 0; }
+
+/* 事件時間表 */
+.stock-events { list-style: none; margin: 0; padding: 4px 14px; }
+.stock-events li { display: flex; align-items: baseline; gap: 8px; padding: 6px 0; font-size: 13px; border-bottom: 1px dashed var(--line); }
+.stock-events li:last-child { border-bottom: 0; }
+.stock-events li.is-ahead { font-weight: 600; }
+.stock-events__date { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; font-size: 12px; }
+.stock-events__kind { flex: none; width: 20px; height: 20px; border-radius: 4px; display: grid; place-items: center; font-size: 11px; font-weight: 700; color: #fff; background: var(--muted); }
+.stock-events__kind--disp { background: var(--star1); }
+.stock-events__kind--buy { background: var(--up); }
+.stock-events__kind--sell { background: var(--down); }
+
+/* 我的自選：持股的那幾張卡 */
+.wgrid__tag { font-size: 11px; color: var(--accent); }
+.wgrid__card.is-held { box-shadow: inset 3px 0 0 var(--accent); }

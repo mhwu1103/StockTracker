@@ -113,10 +113,7 @@ function listCard(key, { title, small, ruleKey, avoid = false, row, empty, keep,
 // --------------------------------------------------------------------------
 // 用他的七步看一檔：能用資料回答的打勾打叉，不能的列成問題
 // --------------------------------------------------------------------------
-const LIST_LABEL = {
-  drift: '營收創新高之後', accel: '突破＋營收加速', base: '整理後突破',
-  hotbreak: '強勢股剛破季線', newlow: '創一年新低', laggard: '大盤創高時落後', lowbase: '低基期的高 YoY',
-};
+const LIST_LABEL = StockJudge.mk.LIST_LABEL;   // 清單名稱與七步判斷都在 lib/judge.js，個股頁也用同一份
 
 function findStock(q) {
   const z = state.stocks;
@@ -153,35 +150,7 @@ function checkCard() {
 }
 
 function checkList(code, v) {
-  const [name, ind, revM, yoy, streak, accel, lowBase, above60, ma60Up, fromHi, r20, lists] = v;
-  const mk = state.data.market;
-  const t = mk.taiex;
-  const mg = mk.margin;
-  const vix = mk.macro?.vix;
-  const revOk = lowBase ? false : (streak >= 1 && yoy > 20) || accel ? true : (yoy !== null && yoy < 0 ? false : null);
-  const priceOk = above60 === null ? null : Boolean(above60 && (fromHi === null || fromHi > -10)) && !lists.includes('newlow');
-  const exitWarn = lists.includes('hotbreak') || lists.includes('laggard') || above60 === 0;
-  const steps = [
-    { q: '看得懂嗎？', ok: null, a: `${esc(ind || '—')}。這一步只有你能回答：講不出它的故事、算不出估值，就跳過。` },
-    { q: '題材是真的嗎？營收有沒有進來', ok: revOk,
-      a: revM ? `${esc(revM)} 營收 YoY ${pct(yoy, 1)}${streak ? `，連 ${streak} 個月創歷史新高` : '，沒有創新高'}${accel ? '，YoY 連兩個月加速' : ''}。`
-        + (lowBase ? '<b class="rule-bad">YoY 高但營收離兩年高點還遠：低基期，回測等於隨機。</b>' : '')
-        : '沒有營收資料。' },
-    { q: '市場認同嗎？股價有沒有跟上', ok: priceOk,
-      a: `${above60 === null ? '季線資料不足' : above60 ? '在季線上' : '在季線下'}${ma60Up === null ? '' : `、季線${ma60Up ? '往上' : '往下'}`}，`
-        + `離一年高點 ${pct(fromHi, 1)}，近 20 日 ${pct(r20, 1)}。`
-        + (lists.includes('newlow') ? '<b class="rule-bad">最近創一年新低：回測說不要抄底。</b>' : '') },
-    { q: '怎麼買？', ok: t ? t.hold : null,
-      a: `分批（他常用 3-3-4），先試單 2–5%，漲了才往上加、跌了不攤平。大盤：${t ? (t.hold ? '照季線規則可以做多' : '<b class="rule-bad">照季線規則現在不做多</b>') : '—'}。` },
-    { q: '買多少？', ok: null,
-      a: `單一個股他在 10～30% 之間依行情調整，越不懂放越小。${mg ? `大盤融資維持率 ${fmt(mg.mt, 1)}%、融資 20 日 ${pct(mg.chg20, 1)}。` : ''}` },
-    { q: '什麼時候走？', ok: exitWarn ? false : null,
-      a: (lists.includes('hotbreak') ? '<b class="rule-bad">強勢股剛跌破季線：回測 5 日 −0.72%。</b>' : '')
-        + (lists.includes('laggard') ? '<b class="rule-bad">大盤創新高時它近 20 天沒創新高：回測 20 日輸大盤 0.78%，他說先減碼。</b>' : '')
-        + '買進理由消失、大黑 K 或跌破均線、資訊優勢消失、漲超過原定比例就減回去；減碼不賣光。' },
-    { q: '情緒怎麼看？', ok: null,
-      a: `${vix ? `VIX ${fmt(vix.v, 1)}${vix.v >= 30 ? '（30 以上：回測是買點）' : ''}。` : ''}過熱：開戶排隊、大家問怎麼開槓桿；冰點：沒人想討論盤面。` },
-  ];
+  const { name, lists, steps } = StockJudge.mk.judge(v, state.data.market);
   return `<div class="gy-check">
     <p class="gy-check__head"><a href="index.html#/stock/${esc(code)}"><b>${esc(name || code)}</b> ${esc(code)}</a>
       ${lists.map((k) => `<span class="gy-chip">${esc(LIST_LABEL[k] || k)}</span>`).join('')}</p>
@@ -486,6 +455,13 @@ async function main() {
     return;
   }
   bind();
+  // 個股頁的「MK 七步」連結帶 ?q=代號 過來：直接在「今天」分頁的七步卡上看這一檔（不記成預設分頁）
+  const q = new URLSearchParams(location.search).get('q');
+  if (q) {
+    state.tab = 'today';
+    state.q = q.trim();
+    loadStocks().then(() => $('#ask')?.scrollIntoView());
+  }
   render();
 }
 

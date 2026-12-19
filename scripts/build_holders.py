@@ -127,6 +127,8 @@ def main() -> int:
         "weeks": weeks,
         "fields": list(holders.FIELDS),
         "series": len(series),
+        # 有序列的代號。個股頁先對這份清單，沒有的就不去抓 stock/{代號}.json（不然每開一檔就多一則 404）
+        "codes": sorted(series),
         "sources": dict(sorted(sources.items())),
     }
     holders.write_json(holders.HOLDERS_INDEX_PATH, index)

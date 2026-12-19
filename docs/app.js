@@ -343,7 +343,10 @@ const STRATEGY_NAMES = { a: '動能＋營收創高', b: '好財報＋開高', c:
 
 async function loadStockEvents(code, from, to, warmFrom = from) {
   const y0 = Number(warmFrom.slice(0, 4));
-  const y1 = Number(to.slice(0, 4));
+  // 年檔只讀到最新資料日那一年：往後看跨了年，明年那份還不存在，抓了只會 404
+  const dates = state.index && state.index.dates;
+  const lastYear = dates && dates.length ? Number(dates[dates.length - 1].slice(0, 4)) : Infinity;
+  const y1 = Math.max(y0, Math.min(Number(to.slice(0, 4)), lastYear));
   const years = [];
   for (let y = y0; y <= y1; y += 1) years.push(y);
   const [ex, disp, strat] = await Promise.all([
@@ -2855,6 +2858,18 @@ async function renderStructure(view, code) {
     </section>`;
 }
 
+/** 兩個 k 的結構狀態各一格（結構頁的個股畫面與個股頁的「結構」段共用） */
+function structBothStats(row) {
+  return STRUCT_KS.map((opt) => {
+    const cur = row ? structAt(row, opt.value) : null;
+    if (!cur || cur.dir === 0) {
+      return `<div class="stat"><b>—</b><span>k=${opt.value} 無結構</span></div>`;
+    }
+    return `<div class="stat"><b class="${cur.dir > 0 ? 'up' : 'down'}">${esc(STRUCT_PHASES[cur.phase].short)}</b>
+      <span>k=${opt.value}　${cur.dir > 0 ? '前高' : '前低'} ${num(cur.ref, 2)}<br>${esc(structPhaseText(cur))}</span></div>`;
+  }).join('');
+}
+
 async function renderStructureStock(view, code, index, codes) {
   const meta = codes[code];
   if (!meta) {
@@ -2877,14 +2892,7 @@ async function renderStructureStock(view, code, index, codes) {
   const from = series.findIndex((r) => r.date >= labels[0]);
   const drawn = from < 0 ? 0 : series.length - from;
 
-  const both = STRUCT_KS.map((opt) => {
-    const cur = row ? structAt(row, opt.value) : null;
-    if (!cur || cur.dir === 0) {
-      return `<div class="stat"><b>—</b><span>k=${opt.value} 無結構</span></div>`;
-    }
-    return `<div class="stat"><b class="${cur.dir > 0 ? 'up' : 'down'}">${esc(STRUCT_PHASES[cur.phase].short)}</b>
-      <span>k=${opt.value}　${cur.dir > 0 ? '前高' : '前低'} ${num(cur.ref, 2)}<br>${esc(structPhaseText(cur))}</span></div>`;
-  }).join('');
+  const both = structBothStats(row);
 
   view.innerHTML = `
     <p class="hint"><a class="linky" href="#/structure">← 回結構總覽</a></p>
@@ -3582,6 +3590,8 @@ const REV_MONTHS = 36;          // 圖上畫幾個月
 const REV_HI = 12;              // 比前幾個月都高算新高，跟營收頁、策略頁同一個定義
 
 function loadRevStock(code) {
+  // ETF（00 開頭）不申報營收，也就沒有 revenue/stock/00.json——不抓，免得每開一檔 ETF 就一則 404
+  if (code.startsWith('00')) return Promise.resolve(null);
   const k = code.slice(0, 2);
   if (!REV_STOCK.has(k)) REV_STOCK.set(k, getJSON(`${DATA}/revenue/stock/${k}.json`).catch(() => null));
   return REV_STOCK.get(k).then((all) => (all && all[code]) || null);
@@ -3684,9 +3694,18 @@ function miniLine(closes, up) {
 }
 
 async function renderWatchGrid(view) {
-  const codes = [...state.watch];
+  // 自選（stocktracker.watch）與紀律頁的持股（stocktracker.rule.pos）一起列：兩份各存各的、
+  // 這裡只讀不寫，持股的那幾張卡標出門派。同一檔兩邊都有就只出一張。
+  const pos = loadRulePos();
+  const heldBy = new Map();
+  pos.forEach((p) => {
+    if (!heldBy.has(p.code)) heldBy.set(p.code, []);
+    heldBy.get(p.code).push(p.school);
+  });
+  const codes = [...new Set([...state.watch, ...heldBy.keys()])];
   if (!codes.length) {
-    view.innerHTML = `<p class="hint">還沒有自選股。在排行榜或個股頁點「☆ 加入自選」，這裡就會一頁排滿它們的走勢。</p>`;
+    view.innerHTML = `<p class="hint">還沒有自選股或持股。在排行榜或個股頁點「☆ 自選」，或在<a class="linky" href="rule.html">紀律頁</a>加入持股，
+      這裡就會一頁排滿它們的走勢。</p>`;
     return;
   }
   const today = await loadDaily(state.date);
@@ -3704,31 +3723,385 @@ async function renderWatchGrid(view) {
     return { ...x, closes: c, chg, last: c[c.length - 1] };
   }).sort((a, b) => b.chg - a.chg);
   const none = all.filter((x) => x.rows.length < 2).map((x) => x.code);
-  const label = (code) => names.get(code)?.name || code;
+  const label = (code) => names.get(code)?.name || state.names[code] || code;
+  const schoolLabel = (k) => (StockJudge.trend.SCHOOLS[k] || { label: k }).label;
+  const tag = (code) => {
+    const held = heldBy.get(code);
+    if (!held) return '';
+    return `<span class="wgrid__tag">持股・${[...new Set(held)].map((k) => esc(schoolLabel(k))).join('／')}${
+      state.watch.has(code) ? '' : '（不在自選）'}</span>`;
+  };
+  const nWatch = state.watch.size;
+  const nHeld = heldBy.size;
   view.innerHTML = `
     <div class="controls">${pills('gridspan', GRID_SPANS, state.gridSpan)}</div>
     <section class="card">
-      <h2>自選股走勢 <small>${cards.length} 檔 · 依期間漲跌排 · 到 ${state.date}</small></h2>
-      <div class="wgrid">${cards.map((x) => `<a class="wgrid__card" href="#/stock/${esc(x.code)}">
+      <h2>自選與持股走勢 <small>${cards.length} 檔（自選 ${nWatch}、持股 ${nHeld}）· 依期間漲跌排 · 到 ${state.date}</small></h2>
+      <div class="wgrid">${cards.map((x) => `<a class="wgrid__card${heldBy.has(x.code) ? ' is-held' : ''}" href="#/stock/${esc(x.code)}">
           <span class="wgrid__head"><b>${esc(label(x.code))}</b><small>${esc(x.code)}</small></span>
+          ${tag(x.code)}
           ${miniLine(x.closes, x.chg >= 0)}
           <span class="wgrid__foot"><span>${num(x.last, 2)}</span><b class="${trend(x.chg)}">${x.chg > 0 ? '+' : ''}${num(x.chg, 1)}%</b></span>
         </a>`).join('')}</div>
       <p class="note">漲跌是期間第一天收盤到 ${state.date} 收盤。單日跳空超過漲跌停的（分割、減資）接起來算，除息沒有還原。
         虛線是期間第一天的收盤。</p>
+      <p class="note">左邊有一條藍線、標著「持股」的是<a class="linky" href="rule.html">紀律頁</a>「我的持股」裡的股票，
+        出場線的判定在紀律頁與各檔的個股頁。自選與持股是兩份清單，這裡只是一起顯示——在這裡看不會搬動或刪掉任何一份。</p>
       ${none.length ? `<p class="note">沒有 K 線資料：${none.map(esc).join('、')}</p>` : ''}
     </section>`;
 }
 
+// --------------------------------------------------------------------------
+// 分頁：個股（一檔股票的所有資訊）
+//
+// 全站的個股名稱都連到這裡，所以這一頁要看得到這一檔在全站每個面向的狀態，不必再去各頁找。
+// 順序照做波段的使用頻率：頭部（價、狀態徽章）→ 走勢（K 線）→ 規則判定 → 籌碼 → 基本面 →
+// 結構 → 事件 → 成交值排行紀錄。頁頂一排錨點，點了捲到那一段（不是新路由，網址不變）。
+//
+// 載入的取捨：K 線、法人、營收、集保、事件這幾份是一檔一個小檔，一開始就一起抓；
+// 規則判定要的四份是全市場的大檔（value.json 一份就 580 KB），捲到那一段附近才載，
+// 只想看 K 線的人不必付這個錢。結構那張第二張 K 線同理，捲到才畫。
+// --------------------------------------------------------------------------
+const STOCK_SECTIONS = [
+  { id: 'kline', label: '走勢' },
+  { id: 'judge', label: '規則判定' },
+  { id: 'chips', label: '籌碼' },
+  { id: 'fund', label: '基本面' },
+  { id: 'struct', label: '結構' },
+  { id: 'events', label: '事件' },
+  { id: 'rank', label: '排行紀錄' },
+];
+
+// 紀律頁的持股（rule.js 的 KEYS.pos）。這裡只讀、不寫，格式由紀律頁決定：[{ code, school, … }]
+const RULE_POS_KEY = 'stocktracker.rule.pos';
+
+function loadRulePos() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(RULE_POS_KEY) || '[]');
+    return Array.isArray(raw) ? raw.filter((p) => p && typeof p.code === 'string') : [];
+  } catch (err) {
+    return [];   // 無痕模式或格式壞了就當作沒有持股
+  }
+}
+
+// 規則判定那一段要的全市場檔：名稱 -> Promise（載不到是 null，那一行就說判不了）
+const JUDGE_FILES = new Map();
+function loadJudgeFile(name) {
+  if (!JUDGE_FILES.has(name)) JUDGE_FILES.set(name, getJSON(`${DATA}/${name}`).catch(() => null));
+  return JUDGE_FILES.get(name);
+}
+
+/*
+ * 個股頁的非同步收尾（捲到才載的判定、捲到才畫的結構圖）要認得「畫面已經換了」：
+ * 換日期、換代號都會重畫一次，舊的那一輪回來時不能把東西塞進新的畫面。
+ */
+let stockPaint = 0;
+let stockObservers = [];
+// 規則判定那幾份全市場檔載過一次之後，之後每次重畫（換門檻、換 k、換日期）都先算好再整頁換上去，
+// 不再先放「載入中…」：那一段一縮，手機上整頁的高度跟著縮，捲動位置會被夾掉、正在看的那段往上跳
+let stockJudgeLoaded = false;
+
+/** el 捲到可視範圍附近（上下各多 400px）才跑 fn，只跑一次 */
+function stockWhenNear(el, fn) {
+  if (!el) return;
+  if (!('IntersectionObserver' in window)) {
+    fn();
+    return;
+  }
+  const io = new IntersectionObserver((entries) => {
+    if (!entries.some((e) => e.isIntersecting)) return;
+    io.disconnect();
+    if (el.isConnected) fn();
+  }, { rootMargin: '400px 0px' });
+  io.observe(el);
+  stockObservers.push(io);
+}
+
+/**
+ * 'YYYY-MM-DD' 往後 n 天，可以跨年。事件檔一年一份，明年那份要等到明年才會有，
+ * loadStockEvents 只讀到最新資料日那一年；12 月底公告、1 月才開始的處置收在今年的檔裡，照樣列得到。
+ * 明年 1 月的除權息則要等明年的檔出來（官方的除權息計算表也是按年查）。
+ */
+function daysAhead(date, n) {
+  const d = new Date(`${date}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+
+/** 兩個 'YYYY-MM' 差幾個月 */
+const monthsApart = (a, b) => (Number(b.slice(0, 4)) - Number(a.slice(0, 4))) * 12
+  + Number(b.slice(5, 7)) - Number(a.slice(5, 7));
+
+/**
+ * 頭部的狀態徽章：資料讀得到、而且今天成立的才列。每一個都是 { label, tone, title }，
+ * tone 對到 .stock-badge--* 的顏色（warn 處置、accent 策略與持股、up 籌碼與營收、down 跌破、muted 除權息）。
+ * 策略與「明天處置」只在選定日期就是那份檔的資料日時才算——回頭看舊日期時，那兩份講的是今天的事。
+ */
+function stockBadges({ code, date, events, disposal, strat, instiTag, revenue, bars, held }) {
+  const out = [];
+  held.forEach((p) => {
+    const school = StockJudge.trend.SCHOOLS[p.school];
+    out.push({ label: `我的持股・${school ? school.label : p.school}`, tone: 'accent', title: '紀律頁「我的持股」裡有這一檔' });
+  });
+  const inDisp = events.periods.find((p) => p.from <= date && date <= p.to);
+  if (inDisp) out.push({ label: `處置中（到 ${inDisp.to.slice(5)}）`, tone: 'warn', title: inDisp.label });
+  if (disposal && disposal.asof === date) {
+    const next = (disposal.today || []).find((r) => r.c === code);
+    if (next) out.push({ label: `明天起處置（${next.from.slice(5)}～${next.to.slice(5)}）`, tone: 'warn', title: '處置頁「今天公告」的名單' });
+  }
+  if (strat && strat.d === date) {
+    [['a', strat], ['b', strat.b], ['c', strat.c]].forEach(([key, st]) => {
+      if (!st) return;
+      if (((st.live && st.live.holdings) || []).some((h) => h.c === code)) {
+        out.push({ label: `策略持股中・${STRATEGY_NAMES[key]}`, tone: 'accent', title: '策略頁實際的持股' });
+      } else if ((st.signals || []).some((r) => r.c === code && r.buy)) {
+        out.push({ label: `策略明天買進・${STRATEGY_NAMES[key]}`, tone: 'accent', title: '策略頁明天的買進名單' });
+      }
+    });
+  }
+  if (instiTag === 'both') out.push({ label: '今日土洋同買', tone: 'up', title: `外資與投信都買超，各自達 ${state.instiMin} 億` });
+  const lastRev = revenue[revenue.length - 1];
+  if (lastRev && lastRev.hi && monthsApart(lastRev.m, date.slice(0, 7)) <= 2) {
+    out.push({ label: `營收創新高（${lastRev.m}）`, tone: 'up', title: `比前 ${REV_HI} 個月都高` });
+  }
+  const exNext = events.items.find((e) => e.kind === 'ex' && e.date >= date);
+  if (exNext) {
+    out.push({ label: exNext.date === date ? '今天除權息' : `${exNext.date.slice(5)} 除權息`, tone: 'muted', title: exNext.label });
+  }
+  // 季線用 K 線自己的收盤現算（跟 K 線上那條 60 日線同一個算法），而且最後一根要就是選定的那一天
+  const last = bars[bars.length - 1];
+  if (last && last.date === date && bars.length >= 60) {
+    const ma60 = bars.slice(-60).reduce((sum, r) => sum + r.c, 0) / 60;
+    if (last.c < ma60) out.push({ label: '跌破季線', tone: 'down', title: `收 ${num(last.c, 2)}，60 日線 ${num(ma60, 2)}` });
+  }
+  return out;
+}
+
+const stockBadge = (b) => `<span class="stock-badge stock-badge--${b.tone}" title="${esc(b.title || '')}">${esc(b.label)}</span>`;
+
+/** 錨點列：點了捲到那一段。用按鈕不用 <a href="#…">——hash 是路由，碰了就換頁 */
+const stockAnchors = (sections) => `<nav class="stock-anchors" aria-label="個股頁分段">${sections
+  .map((s) => `<button type="button" class="stock-anchor" data-jump="${s.id}">${esc(s.label)}</button>`).join('')}</nav>`;
+
+/**
+ * 錨點列黏住的位置。手機上捲的是整頁，頁首（以及導覽列）本身也是 sticky，錨點列要黏在它們下面；
+ * 那幾條有多高、有幾條，交給畫面量——頁首的排法改了這裡不必跟著改。
+ * 桌面捲的是 .view 窗格，頁首不在窗格裡，貼齊窗格上緣就好（跟表頭同一個做法，見 .thead）。
+ */
+let stickyWatch = null;
+function placeStockAnchors() {
+  const bar = $('.stock-anchors');
+  if (!bar) return;
+  if (wide.matches) {
+    bar.style.top = '';
+    return;
+  }
+  let top = 0;
+  const seen = [];
+  document.querySelectorAll('body *').forEach((el) => {
+    if (el === bar || bar.contains(el) || el.closest('#view')) return;
+    const cs = getComputedStyle(el);
+    if (cs.position !== 'sticky' && cs.position !== 'fixed') return;
+    seen.push(el);
+    if (cs.display === 'none') return;
+    // 黏在底部的（手機的分頁列）不算：固定定位的元素 top 會被算成像素值，所以看它實際在不在上半部
+    const at = parseFloat(cs.top);
+    const rect = el.getBoundingClientRect();
+    if (Number.isNaN(at) || at > window.innerHeight / 3 || rect.top > window.innerHeight / 2) return;
+    if (!rect.height || rect.height > window.innerHeight / 3) return;
+    top = Math.max(top, at + rect.height);
+  });
+  bar.style.top = `${Math.round(top)}px`;
+  // 頁首的高度會在畫完之後才變（資料日那一行晚一步填進去、折成兩行），長高了要跟著往下挪
+  if (!stickyWatch && 'ResizeObserver' in window) {
+    stickyWatch = new ResizeObserver(() => placeStockAnchors());
+    seen.forEach((el) => stickyWatch.observe(el));
+  }
+}
+
+/** 捲到某一段：扣掉錨點列（和手機上的頁首）的高度，段落的標題才不會被蓋住 */
+function jumpToStockSection(id) {
+  const target = document.getElementById(`sec-${id}`);
+  const bar = $('.stock-anchors');
+  if (!target) return;
+  const cover = bar ? (parseFloat(bar.style.top) || 0) + bar.offsetHeight + 8 : 0;
+  if (wide.matches) {
+    const pane = $('#view');
+    pane.scrollTo({ top: pane.scrollTop + target.getBoundingClientRect().top - pane.getBoundingClientRect().top - cover });
+  } else {
+    window.scrollTo({ top: window.scrollY + target.getBoundingClientRect().top - cover });
+  }
+}
+
+let stockPageBound = false;
+function bindStockPage() {
+  if (stockPageBound) return;
+  stockPageBound = true;
+  $('#view').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-jump]');
+    if (btn) jumpToStockSection(btn.dataset.jump);
+  });
+  window.addEventListener('resize', placeStockAnchors);
+}
+
+const lvChipOf = (lv) => (lv ? `<span class="val-lv val-lv--${lv}">${esc(StockJudge.value.LEVEL[lv])}</span>` : '');
+const gyMark = (ok) => {
+  if (ok === null || ok === undefined) return '<i class="gy-mark gy-mark--q">？</i>';
+  return ok ? '<i class="gy-mark gy-mark--ok">✓</i>' : '<i class="gy-mark gy-mark--no">✗</i>';
+};
+
+/**
+ * 規則判定三行：趨勢紀律、價值紀律、MK 七步。算法全在 lib/judge.js（三頁共用的那一份），
+ * 這裡只負責把那三份全市場檔找到這一檔、排成三行。
+ * bars 是日 K（含暖身段），拿來量「離 60 日高點」。
+ */
+async function stockJudgeHtml(code, bars, held) {
+  const [rule, value, gy, gys] = await Promise.all(
+    ['rule.json', 'value.json', 'gooaye.json', 'gooaye_stocks.json'].map(loadJudgeFile));
+  const J = StockJudge;
+  const signedPct2 = (v, d = 1) => (v === null || v === undefined ? '—' : `${v > 0 ? '+' : ''}${num(v, d)}%`);
+
+  // ---- 趨勢紀律 ----
+  let trendBody;
+  if (!rule) {
+    trendBody = '<p class="hint">紀律頁的資料（rule.json）載不到。</p>';
+  } else {
+    const row = rule.stocks[code] || null;
+    const lv = J.trend.taiexLevel(rule.taiex && rule.taiex.c);
+    // 加權指數湊不滿 60 天就判不了溫控：門派照判，但下面明講沒算溫控，不能當成「全數站上」
+    const level = lv ? lv.level : 0;
+    const say = (j) => `<b class="judge-tone judge-tone--${j.tone}">${esc(j.say)}</b>`;
+    const verdicts = held.length
+      ? held.map((p) => {
+        const j = J.trend.judge(p, row, level);
+        const school = J.trend.SCHOOLS[p.school];
+        return `<li><span class="judge-who">${esc(school ? school.label : p.school)}（持股）</span>${say(j)}
+          <span class="judge-detail">${esc(j.detail)}</span></li>`;
+      }).join('')
+      : ['short', 'mid'].map((school) => {
+        const j = J.trend.judge({ code, school }, row, level);
+        return `<li><span class="judge-who">若當${esc(J.trend.SCHOOLS[school].label)}</span>${say(j)}
+          <span class="judge-detail">${esc(j.detail)}</span></li>`;
+      }).join('');
+    const lines = J.trend.lines(row).map((l) => (l.line === null
+      ? `<span class="chip">${esc(l.label)} —</span>`
+      // 接在中文字後面，數字前要空一格：「站上 10 日線」「跌破月線」
+      : `<span class="chip"><em class="${trend(l.gap)}">${l.gap >= 0 ? '站上' : '跌破'}</em>${/^\d/.test(l.label) ? ' ' : ''}${esc(l.label)} ${signedPct2(l.gap, 1)}</span>`)).join('');
+    trendBody = `<ul class="judge-list">${verdicts}</ul>
+      ${lines ? `<p class="judge-chips">${lines}</p>` : ''}
+      <p class="note">${lv ? `大盤溫控：<b>${esc(J.trend.LEVELS[level].title)}</b>（${esc(J.trend.LEVELS[level].act)}）。`
+        : '大盤溫控：<b>判不了</b>（加權指數不滿 60 天），上面的判定<b>沒有算進溫控</b>——大盤若已跌破季線，短中線一律清空。'}
+        ${held.length ? '' : '這一檔不在「我的持股」裡，上面是照短線、中線兩派各判一次；加進持股就照你選的門派判。'}
+        資料日 ${esc(rule.date || '—')}。</p>`;
+  }
+
+  // ---- 價值紀律 ----
+  const daily = bars.filter((r) => r.date <= state.date);
+  const fh = J.value.fromHigh(daily, 60);
+  // 這個數字跟著上面選的日期（K 線只到那一天），本益比卻是最新一天的，日期不同就把日期寫出來
+  const fhDay = daily.length ? daily[daily.length - 1].date : null;
+  const fhAt = fhDay && value && value.peAsof && fhDay !== value.peAsof ? `${fhDay} ` : '';
+  const fhText = fh === null ? '' : `${fhAt}離 60 日高點 <b class="${trend(fh)}">${signedPct2(fh, 1)}</b>。`;
+  let valueBody;
+  if (!value) {
+    valueBody = `<p class="hint">價值紀律的資料（value.json）載不到。</p>${fhText ? `<p class="note">${fhText}</p>` : ''}`;
+  } else if (value.stocks[code]) {
+    const s = value.stocks[code];
+    const j = J.value.judge(s, value.rules);
+    const b = s.peBand;
+    let pe;
+    if (j.pe === 'none') pe = '虧損或沒有本益比，不評價';
+    else if (j.pe === 'over') pe = `本益比 ${num(s.pe, 1)} 倍，超過 ${value.rules.peMax} 倍：獲利接近零，不評價`;
+    else if (j.pe === 'noband') pe = `本益比 ${num(s.pe, 1)} 倍，歷史不滿三年，不評價`;
+    else {
+      const at = J.value.bandPos(s);
+      pe = `本益比 ${num(s.pe, 1)} 倍 ${lvChipOf(s.peLv)}，落在近 ${b.years} 年區間的
+        ${at === null ? '—' : `${num(at, 0)}%`} 處（平均最低 ${num(b.lo, 1)}／平均 ${num(b.avg, 1)}／平均最高 ${num(b.hi, 1)}）`;
+    }
+    const note = j.note === 'digest' ? `<b class="val-digest">成長消化得掉：粗估明年 ${num(s.fwd, 1)} 倍</b>`
+      : j.note === 'trap' ? '<b class="val-trap">營收衰退，便宜可能是陷阱</b>'
+        : j.note === 'fwd' ? `粗估明年 ${num(s.fwd, 1)} 倍` : '';
+    valueBody = `<p class="judge-line">${pe}</p>
+      <p class="note">${note ? `${note}。` : ''}${fhText}${j.under ? '股價在 5% 殖利率價下面。' : ''}
+        本益比 ${esc(value.peAsof || '—')}。</p>`;
+  } else if (value.etfs && value.etfs[code]) {
+    valueBody = `<p class="judge-line">ETF 不看本益比位階，價值紀律只看 KD 價差。</p>
+      ${fhText ? `<p class="note">${fhText}</p>` : ''}`;
+  } else {
+    valueBody = `<p class="judge-line judge-muted">價值紀律不收這一檔（只收題材族群的成分股、金融股與原型 ETF）。</p>
+      ${fhText ? `<p class="note">${fhText}</p>` : ''}`;
+  }
+
+  // ---- MK 七步 ----
+  let mkBody;
+  const v = gys && gys.s ? gys.s[code] : null;
+  if (!gy || !gys) {
+    mkBody = '<p class="hint">MK 頁的資料（gooaye.json、gooaye_stocks.json）載不到。</p>';
+  } else if (!v) {
+    mkBody = '<p class="judge-line judge-muted">MK 七步只收上市櫃普通股，這一檔沒有。</p>';
+  } else {
+    const res = J.mk.judge(v, gy.market);
+    const t = J.mk.tally(res.steps);
+    mkBody = `<details class="judge-mk">
+      <summary><span class="judge-tally"><i class="gy-mark gy-mark--ok">✓</i>${t.ok}
+        <i class="gy-mark gy-mark--no">✗</i>${t.no} <i class="gy-mark gy-mark--q">？</i>${t.q}</span>
+        ${res.lists.map((k) => `<span class="gy-chip">${esc(J.mk.LIST_LABEL[k] || k)}</span>`).join('')}
+        <span class="judge-more">展開七步</span></summary>
+      <ol class="gy-steps">${res.steps.map((x) => `<li>${gyMark(x.ok)}<div><b>${x.q}</b><span>${x.a}</span></div></li>`).join('')}</ol>
+    </details>
+    <p class="note">「？」是資料回答不了、要自己想的。資料日 ${esc(gy.d || '—')}。</p>`;
+  }
+
+  const latest = [rule && rule.date, value && value.asof, gy && gy.d].filter(Boolean).sort().pop();
+  return `<div class="judge-row"><h3>趨勢紀律 <a class="linky" href="rule.html">紀律頁 ↗</a></h3>${trendBody}</div>
+    <div class="judge-row"><h3>價值紀律 <a class="linky" href="value.html?q=${esc(code)}">估值卡 ↗</a></h3>${valueBody}</div>
+    <div class="judge-row"><h3>MK 七步 <a class="linky" href="gooaye.html?q=${esc(code)}">MK 頁 ↗</a></h3>${mkBody}</div>
+    ${latest && latest !== state.date ? `<p class="note">判定一律用各頁最新一天（${esc(latest)}）的資料，
+      不跟著上面選的日期回到 ${esc(state.date)}；只有「離 60 日高點」是用 K 線算到 ${esc(state.date)}。</p>` : ''}`;
+}
+
+/** 事件段：最近一年的除權息、處置、策略進出，新的在上面；還沒到的（除權息、明天處置）排最上面 */
+function stockEventsCard(events, code, disposal) {
+  const rows = events.items.slice();
+  if (disposal && disposal.asof === state.date) {
+    const next = (disposal.today || []).find((r) => r.c === code);
+    // 年檔本來就收已公告、還沒開始的處置（loadStockEvents 往後多看一個月），那份有了就不再列一次
+    const listed = next && events.items.some((e) => e.kind === 'disp' && e.date === next.from);
+    if (next && !listed) {
+      rows.push({ date: next.from, kind: 'disp', label: `第 ${next.k} 次處置 ${next.from}～${next.to}（約每 ${next.mins} 分鐘撮合，${state.date} 公告）` });
+    }
+  }
+  rows.sort((a, b) => b.date.localeCompare(a.date));
+  const LIMIT = 30;
+  const KIND = { ex: '息', disp: '處', buy: '買', sell: '賣' };
+  return `<section class="card" id="sec-events">
+    <h2>事件 <small>近一年 · 新的在上面</small></h2>
+    ${rows.length ? `<ol class="stock-events">${rows.slice(0, LIMIT).map((e) => `<li class="${e.date > state.date ? 'is-ahead' : ''}">
+        <span class="stock-events__date">${esc(e.date)}</span>
+        <span class="stock-events__kind stock-events__kind--${e.kind}">${KIND[e.kind] || '・'}</span>
+        <span>${esc(e.label)}${e.date > state.date ? '（還沒到）' : ''}</span></li>`).join('')}</ol>
+      ${rows.length > LIMIT ? `<p class="note">只列最近 ${LIMIT} 筆，更早的在 K 線上的記號。</p>` : ''}`
+    : '<p class="hint">近一年沒有除權息、處置或策略進出的紀錄。</p>'}
+    <p class="note">這幾件事也標在走勢的 K 線上（<b>息</b>、<b>處</b>、<b>買／賣</b>）。
+      營收公布與財報、法說在<a class="linky" href="rev.html">營收頁</a>。</p>
+  </section>`;
+}
+
 async function renderStock(view, code) {
   if (!code) return renderStockPicker(view);
+  bindStockPage();
+  const paint = ++stockPaint;
+  stockObservers.forEach((io) => io.disconnect());
+  stockObservers = [];
 
-  const [{ name, byDate }, todayPayload, instiSeries, revRaw] = await Promise.all([
-    seriesFor(code), loadDaily(state.date), loadInstiStock(code), loadRevStock(code)]);
+  const [{ name, byDate }, todayPayload, instiSeries, revRaw, holderSeries, structCodes] = await Promise.all([
+    seriesFor(code), loadDaily(state.date), loadInstiStock(code), loadRevStock(code),
+    loadHolderStockIfListed(code), loadStructCodes().catch(() => null)]);
   const revenue = revRows(revRaw);
   // 沒進過成交值前 300 名的也照畫：K 線（全市場都有）、法人、營收；只有名次與成交值那幾塊沒有
   const ranked = byDate.size > 0;
   const displayName = ranked ? name : (state.names[code] || code);
+  const structMeta = structCodes && structCodes.codes ? structCodes.codes[code] || null : null;
 
   const upTo = state.index.dates.indexOf(state.date) + 1;
   const labels = state.index.dates.slice(Math.max(0, upTo - state.span), upTo);
@@ -3745,10 +4118,18 @@ async function renderStock(view, code) {
   const allDays = state.index.dates.length;
 
   // K 線：多抓幾個月當均線暖身，畫的時候再切回 labels 這一段
-  const market = state.scope === 'all' ? todayEntry?.m ?? null : state.scope;
-  const series = fillCandles(await loadKlineAuto(
-    code, market, monthBack(labels[0].slice(0, 7), KLINE_LEAD_MONTHS), state.date.slice(0, 7),
-  )).filter((r) => r.date <= state.date);
+  const market = state.scope === 'all' ? todayEntry?.m ?? structMeta?.[1] ?? null : state.scope;
+  // 事件抓近一年（頭部的徽章與事件段用），往後多看一個月是為了「還沒到的除權息」；
+  // 檔案一年一份而且有快取，K 線上的記號之後再抓同一批不會重抓
+  const eventsFrom = dateBack(250) || state.index.dates[0];
+  const [series, events, disposal, strat] = await Promise.all([
+    loadKlineAuto(code, market, monthBack(labels[0].slice(0, 7), KLINE_LEAD_MONTHS), state.date.slice(0, 7))
+      .then((rows) => fillCandles(rows).filter((r) => r.date <= state.date)),
+    loadStockEvents(code, eventsFrom, daysAhead(state.date, 30)),
+    loadJudgeFile('disposal.json'),
+    yearFile(`${DATA}/strategy.json`),
+  ]);
+  if (paint !== stockPaint) return;      // 載入期間又換了一檔或一天，交給後面那次畫
   const klineFrom = series.findIndex((r) => r.date >= labels[0]);
   const drawn = klineFrom < 0 ? 0 : series.length - klineFrom;
   const klineStart = Object.values(state.index.kline || {}).map((r) => r.from).sort()[0];
@@ -3776,14 +4157,158 @@ async function renderStock(view, code) {
     ? `這一檔只有 ${avgTail.length} 天有法人資料，所以是那 ${avgTail.length} 天的`
     : `最近 ${avgWin} 個有法人資料的交易日裡，`;
 
+  // 頭部：收盤與漲跌取 K 線最後一根（全市場都有），名次與成交值取排行（只有進過榜的有）
+  const bar = series.length && series[series.length - 1].date === state.date ? series[series.length - 1] : null;
+  const prevBar = bar && series.length > 1 ? series[series.length - 2] : null;
+  const close = todayEntry ? todayEntry.close : bar ? bar.c : null;
+  const chgPct = todayEntry && todayEntry.changePct !== undefined ? todayEntry.changePct
+    : bar && prevBar && prevBar.c ? (bar.c / prevBar.c - 1) * 100 : null;
+  const chgAbs = bar && prevBar ? bar.c - prevBar.c : null;
+  const held = loadRulePos().filter((p) => p.code === code);
+  const badges = stockBadges({ code, date: state.date, events, disposal, strat, instiTag, revenue, bars: series, held });
+  const marketTag = market ? MARKET_TAGS[market] || market : '';
+  const industry = hasIndustry() ? industryOf(code) : structMeta ? structMeta[2] : '';
+  const hasHolder = hasHolderSeries(holderSeries);
+  const holder = hasHolder ? holderStockView(holderSeries) : null;
+  const sections = STOCK_SECTIONS.filter((s) => s.id !== 'struct' || structMeta);
+  const structDay = structMeta ? await loadStructDay(state.date) : null;
+  if (paint !== stockPaint) return;
+  const structRow = structDay && structDay.s[code];
+  const structK = state.structK;
+  const structNow = structRow ? structAt(structRow, structK) : null;
+
+  // 同一檔重畫（按集保門檻、結構 k、換日期）時，判定段先算好直接放進去，高度才不會先塌再長回來
+  let judgeHtml = null;
+  if (stockJudgeLoaded) {
+    judgeHtml = await stockJudgeHtml(code, series, held).catch(() => null);
+    if (paint !== stockPaint) return;
+  }
+  // 展開過的「K 線怎麼讀」「各門檻一次看」「MK 七步」，重畫完照樣展開（同一檔才算，換檔就收起來）
+  const reopen = $('#sec-head') && view.dataset.stock === code
+    ? new Set([...view.querySelectorAll('details[open] > summary')].map((el) => el.textContent.trim())) : new Set();
+
   const watched = state.watch.has(code);
+  view.dataset.stock = code;
   view.innerHTML = `
-    <div class="controls">
-      ${pills('span', SPANS, state.span)}
-      <button class="pill ${watched ? 'active' : ''}" data-watch="${code}">${watched ? '★ 已加入自選' : '☆ 加入自選'}</button>
-    </div>
+    ${stockAnchors(sections)}
+    <section class="card stock-head" id="sec-head">
+      <div class="stock-head__top">
+        <h2>${esc(displayName)} <small>${esc(code)}${marketTag ? ` · ${esc(marketTag)}` : ''}${industry ? ` · ${esc(industry)}` : ''}</small></h2>
+        <button class="pill ${watched ? 'active' : ''}" data-watch="${code}">${watched ? '★ 自選' : '☆ 自選'}</button>
+      </div>
+      <p class="stock-head__quote">
+        <b class="stock-head__close">${close === null ? '—' : num(close, 2)}</b>
+        ${chgPct === null ? '' : `<em class="${trend(chgPct)}">${chgAbs === null ? '' : `${chgAbs > 0 ? '+' : ''}${num(chgAbs, 2)} `}(${chgPct > 0 ? '+' : ''}${num(chgPct, 2)}%)</em>`}
+        <span class="stock-head__meta">${latest ? `成交值 ${fmtOku(latest.value)} · 第 ${latest.rank} 名` : ranked ? '今天沒進前 300 名' : '沒進過成交值排行'} · ${esc(state.date)}</span>
+      </p>
+      ${badges.length ? `<p class="stock-badges">${badges.map(stockBadge).join('')}</p>` : ''}
+      <p class="stock-links"><span>這檔在其他頁</span>
+        <a class="linky" href="#/holders/${esc(code)}">集保大戶</a>
+        ${structMeta ? `<a class="linky" href="#/structure/${esc(code)}">突破回踩</a>` : ''}
+        <a class="linky" href="value.html?q=${esc(code)}">本益比估值</a>
+        <a class="linky" href="gooaye.html?q=${esc(code)}">MK 七步</a>
+        <a class="linky" href="rev.html">營收公布</a>
+      </p>
+    </section>
+    <section class="card" id="sec-kline">
+      <h2>走勢 <small id="kline-sub">${drawn ? `近 ${drawn} 個交易日` : '無資料'}</small></h2>
+      ${drawn
+        ? `<div class="kline-pills">${pills('span', SPANS, state.span)}${pills('klineperiod', KLINE_PERIODS, state.klinePeriod)}
+           ${pills('klineind', KLINE_INDS, state.klineInd)}</div>
+           <div class="chart-box tall kline kline--panes" id="c-kline"></div>
+           <details class="stock-more"><summary>K 線怎麼讀</summary>
+           <p class="note">紅漲綠跌，實體是開盤到收盤、影線是當日最高最低。
+           三條均線由這張圖自己的收盤價現算，湊不滿天數的那幾天就不畫。
+           可以拖曳、滾輪或兩指縮放，滑過去左上角會換成那一天的開高低收。
+           K 線底部淡色的柱子是成交量（張）。
+           K 線上的記號：<b>息</b> 除權息、<b>處</b> 處置開始（處置期間滑過去會標「處置中」）、
+           <b>買／賣</b> 本站策略實際的進出場。下面那一格是三大法人買賣超合計（億，估算），
+           三邊都不到 0.05 億的日子沒有柱子。
+           上面的按鈕可以在最下面再加一格技術指標：MACD（12／26／9）與 RSI（14 日、扣掉除權息的跳空）
+           跟「MACD」「RSI」兩個選股分頁同一套算法；KD 是 9／3／3。都要累積夠天數才開始畫。
+           融資券那一格：融資餘額看右邊的刻度，融券與借券賣出差了一兩個量級，只畫形狀，數字看左上角；
+           資料只有最近兩年，借券賣出 2024-10 起才有。
+           週K／月K：一週（週一到週五）或一個月併成一根，開＝第一天開盤、收＝最後一天收盤、高低取期間極值、
+           量與法人都是期間加總，融資券是期末餘額。週／月 K 不受上面的期間選單影響，一律載入能載的全部
+           （K 線資料${klineStart ? `自 ${klineStart} 起` : '約兩年'}），先顯示最近 ${KLINE_PERIOD_VIEW.week} 週或
+           ${KLINE_PERIOD_VIEW.month} 個月，往左拖可以看更早的。均線變成 5／20／60 週或 5／20／60 個月，
+           指標的暖身也是以「根」計——月 K 只有二十幾根，MACD 與 RSI 湊不滿 60 根就不畫。
+           價格沒有還原權值，除權息當天的跳空是真的跳空，不是資料錯。</p>
+           ${avgPrice === null ? '' : `<p class="note">那條虛線是<b>${esc(avgLabel)}</b>
+           ${num(avgPrice, 2)}：${avgDaysText}外資
+           ${avgNet > 0 ? '買進' : '賣出'}的那幾天的股數加權收盤均價。
+           <b>它不是外資的成本</b> —— 官方的個股資料只有股數，這裡的價一律是收盤價，
+           真正的成交均價在盤中。它也不隨上面的期間選單改變，20 日就是 20 日。</p>`}</details>`
+        : `<div class="controls">${pills('span', SPANS, state.span)}</div>
+           <p class="hint">這一段期間沒有四價資料。K 線的資料${klineStart ? `自 ${klineStart} 起` : '尚未產生'}，
+           較早的日子只有成交值排行。</p>`}
+    </section>
+    <section class="card" id="sec-judge">
+      <h2>規則判定 <small>三派各自怎麼看這一檔</small></h2>
+      <div id="judge-body">${judgeHtml || '<p class="hint">載入中…</p>'}</div>
+    </section>
+    <div id="sec-chips" class="stock-sec">
     <section class="card">
-      <h2>${esc(displayName)} <small>${code} · 近 ${labels.length} 個交易日</small></h2>
+      <h2>三大法人買賣超 <small>${insti.length
+        ? `近 ${labels.length} 個交易日裡有 ${insti.length} 天` : '無資料'}</small>
+        ${instiTagChip(instiTag)}</h2>
+      ${instiTag ? `<p class="note">${esc(state.date)} 這一天是
+        <b>${esc(INSTI_TAGS[instiTag].label)}</b>：${esc(INSTI_TAGS[instiTag].say)}，
+        兩邊各自都達 ${state.instiMin} 億（門檻在「法人」頁可以改）。</p>` : ''}
+      ${insti.length ? `
+      <div class="stat-grid">
+        <div class="stat"><b class="${trend(instiTotals.fo)}">${signedOku(instiTotals.fo)}</b><span>外資區間累計</span></div>
+        <div class="stat"><b class="${trend(instiTotals.tr)}">${signedOku(instiTotals.tr)}</b><span>投信區間累計</span></div>
+        <div class="stat"><b class="${trend(instiTotals.de)}">${signedOku(instiTotals.de)}</b><span>自營區間累計</span></div>
+        <div class="stat"><b class="${trend(instiNet)}">${signedOku(instiNet)}</b><span>三大法人合計</span></div>
+        <div class="stat"><b>${avgPrice === null ? '—' : num(avgPrice, 2)}</b><span>${esc(avgLabel)}</span></div>
+        <div class="stat"><b>${pair(insti.filter((r) => r.fo > 0).length, insti.filter((r) => r.fo < 0).length)}</b><span>外資買 / 賣 天數</span></div>
+      </div>
+      <div class="chart-box lwc" id="c-insti"></div>
+      <p class="note">紅綠是買賣方向、三種顏色是三邊法人，零軸上下分開堆疊。
+        金額是<b>估算</b>的：官方的個股資料只有股數，這裡一律是「買賣超股數 ×
+        當日收盤價」。圖上只有三邊估算金額至少一邊達 0.05 億的那幾天，缺的日子是法人動的是零頭。
+        融資券在上面走勢的指標格選「融資券」。</p>`
+      : `<p class="hint">這一檔在本站的法人資料期間內沒有明顯的三大法人買賣
+        （三邊的估算金額都不到 0.05 億的日子不會收）。<br>
+        法人資料涵蓋 ${esc((state.index.instiFirst) || '較短的一段期間')}，比成交值排行短。</p>`}
+    </section>
+    ${holder ? `<section class="card">
+      <h2>集保大戶 <small>集保資料日 ${esc(holder.last.d)}</small></h2>
+      <div class="controls">${pills('holderlots', HOLDER_LOTS, state.holderLots)}</div>
+      ${holder.statGrid}
+      <p class="note">${holder.summary}</p>
+      <div class="chart-box lwc" id="c-holder"></div>
+      <details class="stock-more"><summary>各門檻一次看・股東人數・逐週明細</summary>
+        ${holder.ladder}
+        <div class="chart-box lwc" id="c-holder-people"></div>
+        ${holder.weekly}
+      </details>
+      <p class="note">集保分的是帳戶不是實質股東，外資掛在保管銀行底下也算大戶；一週一次的存量快照，看不出誰買的。
+        <a class="linky" href="#/holders/${esc(code)}">完整的集保頁（含說明）→</a></p>
+    </section>` : `<section class="card"><h2>集保大戶</h2>
+      <p class="hint">這一檔沒有集保資料（ETF 以外，下市或合併的代號也查不到）。</p></section>`}
+    </div>
+    <div id="sec-fund" class="stock-sec">
+    ${revenueCard(revenue)}
+    </div>
+    ${structMeta ? `<section class="card" id="sec-struct">
+      <h2>結構 <small>突破回踩 · 電子股</small></h2>
+      <div class="stat-grid">${structBothStats(structRow)}
+        <div class="stat"><b>${structNow ? STRUCT_TRENDS[structNow.trend] : '—'}</b><span>k=${structK} 樞紐趨勢</span></div>
+      </div>
+      <div class="controls">${pills('structk', STRUCT_KS, structK)}</div>
+      ${drawn ? `<div class="chart-box tall kline" id="c-struct"></div>
+        <p class="note">▲ 是樞紐高點、▼ 是樞紐低點，兩者都要等 ${structK} 個交易日後才確認得了，
+          所以最右邊那 ${structK} 根一定還沒有標記。橘色虛線是目前這次${structNow && structNow.dir < 0 ? '破位' : '突破'}
+          被${structNow && structNow.dir < 0 ? '跌破' : '踩過去'}的那個價位。
+          <a class="linky" href="#/structure/${esc(code)}">結構頁 →</a></p>`
+        : '<p class="hint">這一段期間沒有四價資料，畫不出 K 線。</p>'}
+    </section>` : ''}
+    ${stockEventsCard(events, code, disposal)}
+    <div id="sec-rank" class="stock-sec">
+    <section class="card">
+      <h2>成交值排行紀錄 <small>近 ${labels.length} 個交易日</small></h2>
       ${ranked ? `<div class="stat-grid">
         <div class="stat"><b>${latest ? latest.rank : '—'}</b><span>${state.date} 名次</span></div>
         <div class="stat"><b>${latest ? fmtOku(latest.value) : '—'}</b><span>成交值</span></div>
@@ -3813,67 +4338,8 @@ async function renderStock(view, code) {
         ${lt.truncated ? '這段一路連到本站最早一天，實際天數可能更長。' : ''}
         ${lt.lastExit ? '' : lt.spells ? '從未掉出過前 200 名。' : ''}
       </p>
-    </section>` : ''}
-    <section class="card">
-      <h2>K 線 <small id="kline-sub">${drawn ? `近 ${drawn} 個交易日` : '無資料'}</small></h2>
-      ${drawn
-        ? `<div class="kline-pills">${pills('klineperiod', KLINE_PERIODS, state.klinePeriod)}
-           ${pills('klineind', KLINE_INDS, state.klineInd)}</div>
-           <div class="chart-box tall kline kline--panes" id="c-kline"></div>
-           <p class="note">紅漲綠跌，實體是開盤到收盤、影線是當日最高最低。
-           三條均線由這張圖自己的收盤價現算，湊不滿天數的那幾天就不畫。
-           可以拖曳、滾輪或兩指縮放，滑過去左上角會換成那一天的開高低收。
-           K 線底部淡色的柱子是成交量（張）。
-           K 線上的記號：<b>息</b> 除權息、<b>處</b> 處置開始（處置期間滑過去會標「處置中」）、
-           <b>買／賣</b> 本站策略實際的進出場。下面那一格是三大法人買賣超合計（億，估算），
-           三邊都不到 0.05 億的日子沒有柱子。
-           上面的按鈕可以在最下面再加一格技術指標：MACD（12／26／9）與 RSI（14 日、扣掉除權息的跳空）
-           跟「MACD」「RSI」兩個選股分頁同一套算法；KD 是 9／3／3。都要累積夠天數才開始畫。
-           融資券那一格：融資餘額看右邊的刻度，融券與借券賣出差了一兩個量級，只畫形狀，數字看左上角；
-           資料只有最近兩年，借券賣出 2024-10 起才有。
-           週K／月K：一週（週一到週五）或一個月併成一根，開＝第一天開盤、收＝最後一天收盤、高低取期間極值、
-           量與法人都是期間加總，融資券是期末餘額。週／月 K 不受上面的期間選單影響，一律載入能載的全部
-           （K 線資料${klineStart ? `自 ${klineStart} 起` : '約兩年'}），先顯示最近 ${KLINE_PERIOD_VIEW.week} 週或
-           ${KLINE_PERIOD_VIEW.month} 個月，往左拖可以看更早的。均線變成 5／20／60 週或 5／20／60 個月，
-           指標的暖身也是以「根」計——月 K 只有二十幾根，MACD 與 RSI 湊不滿 60 根就不畫。
-           價格沒有還原權值，除權息當天的跳空是真的跳空，不是資料錯。</p>
-           ${avgPrice === null ? '' : `<p class="note">那條虛線是<b>${esc(avgLabel)}</b>
-           ${num(avgPrice, 2)}：${avgDaysText}外資
-           ${avgNet > 0 ? '買進' : '賣出'}的那幾天的股數加權收盤均價。
-           <b>它不是外資的成本</b> —— 官方的個股資料只有股數，這裡的價一律是收盤價，
-           真正的成交均價在盤中。它也不隨上面的期間選單改變，20 日就是 20 日。</p>`}`
-        : `<p class="hint">這一段期間沒有四價資料。K 線的資料${klineStart ? `自 ${klineStart} 起` : '尚未產生'}，
-           較早的日子只有成交值排行。</p>`}
     </section>
     <section class="card">
-      <h2>三大法人買賣超 <small>${insti.length
-        ? `近 ${labels.length} 個交易日裡有 ${insti.length} 天` : '無資料'}</small>
-        ${instiTagChip(instiTag)}</h2>
-      ${instiTag ? `<p class="note">${esc(state.date)} 這一天是
-        <b>${esc(INSTI_TAGS[instiTag].label)}</b>：${esc(INSTI_TAGS[instiTag].say)}，
-        兩邊各自都達 ${state.instiMin} 億（門檻在「法人」頁可以改）。</p>` : ''}
-      ${insti.length ? `
-      <div class="stat-grid">
-        <div class="stat"><b class="${trend(instiTotals.fo)}">${signedOku(instiTotals.fo)}</b><span>外資區間累計</span></div>
-        <div class="stat"><b class="${trend(instiTotals.tr)}">${signedOku(instiTotals.tr)}</b><span>投信區間累計</span></div>
-        <div class="stat"><b class="${trend(instiTotals.de)}">${signedOku(instiTotals.de)}</b><span>自營區間累計</span></div>
-        <div class="stat"><b class="${trend(instiNet)}">${signedOku(instiNet)}</b><span>三大法人合計</span></div>
-        <div class="stat"><b>${avgPrice === null ? '—' : num(avgPrice, 2)}</b><span>${esc(avgLabel)}</span></div>
-        <div class="stat"><b>${pair(insti.filter((r) => r.fo > 0).length, insti.filter((r) => r.fo < 0).length)}</b><span>外資買 / 賣 天數</span></div>
-      </div>
-      <div class="chart-box lwc" id="c-insti"></div>
-      <p class="note">紅綠是買賣方向、三種顏色是三邊法人，零軸上下分開堆疊。
-        金額是<b>估算</b>的：官方的個股資料只有股數，這裡一律是「買賣超股數 ×
-        當日收盤價」。</p>
-      <p class="note">圖上只有<b>那幾天</b>：三邊的估算金額都不到 0.05 億的日子不會進本站的
-        法人資料檔，所以近 ${labels.length} 個交易日裡只有 ${insti.length} 天在圖上。
-        缺的那幾天不是沒有資料，是那天法人動的是零頭。</p>`
-      : `<p class="hint">這一檔在本站的法人資料期間內沒有明顯的三大法人買賣
-        （三邊的估算金額都不到 0.05 億的日子不會收）。<br>
-        法人資料涵蓋 ${esc((state.index.instiFirst) || '較短的一段期間')}，比成交值排行短。</p>`}
-    </section>
-    ${revenueCard(revenue)}
-    ${ranked ? `<section class="card">
       <h2>成交值排名走勢 <small>斷線＝當日未進前 300</small></h2>
       <div class="chart-box lwc" id="c-rank"></div>
     </section>
@@ -3881,11 +4347,31 @@ async function renderStock(view, code) {
       <h2>成交值走勢 <small>億元</small></h2>
       <div class="chart-box lwc" id="c-value"></div>
     </section>` : ''}
-    <p class="hint"><a class="linky" href="#/holders/${code}">看這一檔的大股東持股趨勢 →</a></p>`;
+    </div>`;
+  if (reopen.size) {
+    view.querySelectorAll('details > summary').forEach((el) => {
+      if (reopen.has(el.textContent.trim())) el.parentElement.open = true;
+    });
+  }
+  placeStockAnchors();
+
+  // 規則判定：捲到附近才載那幾份全市場檔（載過了上面已經放好，不用再等）
+  if (!judgeHtml) {
+    stockWhenNear($('#sec-judge'), async () => {
+      const box = $('#judge-body');
+      try {
+        const html = await stockJudgeHtml(code, series, held);
+        stockJudgeLoaded = true;
+        if (paint === stockPaint && box.isConnected) box.innerHTML = html;
+      } catch (err) {
+        if (box.isConnected) box.innerHTML = `<p class="hint">${esc(err.message)}</p>`;
+      }
+    });
+  }
 
   try {
     if (drawn) {
-      const [LWC, events] = await Promise.all([loadKlineLib(),
+      const [LWC, klineEvents] = await Promise.all([loadKlineLib(),
         loadStockEvents(code, series[klineFrom].date, series[series.length - 1].date, series[0].date)]);
       const box = $('#c-kline');
       let handle = null;
@@ -3897,7 +4383,7 @@ async function renderStock(view, code) {
           const rows = fillCandles(await loadKlineAuto(code, market, '0000-01', state.date.slice(0, 7)))
             .filter((r) => r.date <= state.date);
           const ev = rows.length
-            ? await loadStockEvents(code, rows[0].date, rows[rows.length - 1].date) : events;
+            ? await loadStockEvents(code, rows[0].date, rows[rows.length - 1].date) : klineEvents;
           whole = { rows, events: ev };
         }
         return whole;
@@ -3906,7 +4392,7 @@ async function renderStock(view, code) {
       state.klineRedraw = async () => {
         const period = state.klinePeriod;
         const agg = period !== 'day';
-        const src = agg ? await loadWhole() : { rows: series, events };
+        const src = agg ? await loadWhole() : { rows: series, events: klineEvents };
         const bars = agg ? aggregateKline(src.rows, period) : series;
         const margin = state.klineInd === 'margin' ? await loadMarginStock(code) : null;
         if (state.klinePeriod !== period) return;      // 載入期間又被切走了，交給後面那次畫
@@ -3937,7 +4423,15 @@ async function renderStock(view, code) {
         }
       };
       await state.klineRedraw();
+      // 結構那張是第二張 K 線，捲到才畫；它跟上面那張一樣進 state.charts，換頁時 destroyCharts() 一起收掉
+      if (structMeta && $('#c-struct')) {
+        stockWhenNear($('#c-struct'), () => {
+          if (paint !== stockPaint) return;
+          drawCandles(LWC, $('#c-struct'), series, klineFrom, structExtras(series, klineFrom, structK, structNow));
+        });
+      }
     }
+    if (paint !== stockPaint) return;
     const LWC = await LWChart.load();
     if (insti.length) {
       drawStack(LWC, $('#c-insti'), insti.map((r) => r.date), [
@@ -3946,6 +4440,7 @@ async function renderStock(view, code) {
         { label: '自營', data: insti.map((r) => Number(r.de.toFixed(2))), color: INSTI_COLORS.de },
       ], ' 億');
     }
+    if (holder) holder.draw(LWC);
     if (revenue.length) drawRevenue(LWC, revenue);
     if (ranked) {
       drawLine(LWC, $('#c-rank'), labels, [{ data: ranks, color: LINE.rank, label: '名次' }], { reverse: true, digits: 0 });
@@ -4032,6 +4527,16 @@ function loadHolderStock(code) {
     state.holderStock.set(code, getJSON(`${DATA}/holders/stock/${code}.json`).catch(() => null));
   }
   return state.holderStock.get(code);
+}
+
+/**
+ * 個股頁用：目錄有列出代號清單（index.json 的 codes）就先對一下，沒有序列的不去抓，免得每開一檔就多一則 404。
+ * 舊版的目錄沒有 codes，照舊直接抓。
+ */
+async function loadHolderStockIfListed(code) {
+  const index = await loadHolderIndex().catch(() => null);
+  if (index && Array.isArray(index.codes) && !index.codes.includes(code)) return null;
+  return loadHolderStock(code);
 }
 
 const daysBetween = (from, to) => Math.round((new Date(to) - new Date(from)) / 86400000);
@@ -4354,15 +4859,15 @@ async function renderHolderList(view, index) {
  * 單一個股的持股趨勢。三條比例線疊在一起才看得出「誰把股票交給了誰」——
  * 大戶比例往上、散戶比例往下，兩條線是同一件事的兩端。
  */
-async function renderHolderStock(view, index, code) {
-  const [series, meta] = await Promise.all([loadHolderStock(code), seriesFor(code)]);
-  if (!series || !Array.isArray(series.d) || !series.d.length) {
-    view.innerHTML = `<p class="hint">${esc(code)} 沒有集保資料。<br>
-      只有進過本站排行的個股才有序列，下市或合併的代號在集保那份 CSV 裡也查不到。<br>
-      <a class="linky" href="#/holders">← 回大戶清單</a></p>`;
-    return;
-  }
+/** 集保序列能不能畫：沒有檔、或檔裡一個資料日都沒有就是 false */
+const hasHolderSeries = (series) => Boolean(series && Array.isArray(series.d) && series.d.length);
 
+/**
+ * 一檔的集保大戶：統計格、各門檻一次看、逐週明細與兩張圖。
+ * 集保頁（#/holders/<代號>）與個股頁的「籌碼」段共用這一份，兩邊才不會一邊改了另一邊沒改。
+ * 回傳的是 HTML 片段與畫圖函式，怎麼排由呼叫的那一頁決定；圖要畫進 #c-holder 與 #c-holder-people。
+ */
+function holderStockView(series) {
   const points = series.d.map((d, i) => ({ d, v: series.v[i] }));
   const last = points[points.length - 1];
   const baseAt = (spec) => {
@@ -4457,18 +4962,49 @@ async function renderHolderStock(view, index, code) {
     </div>`;
   }).join('');
 
+  const statGrid = `<div class="stat-grid">${stats
+        .map((s) => `<div class="stat"><b class="${s.cls || ''}">${s.b}</b><span>${s.span}</span></div>`)
+        .join('')}</div>`;
+  const summary = `集保庫存 ${num(last.v[H_LOTS], 0)} 張 · 共 ${points.length} 個資料日（${esc(first.d)} 起）。
+        整段期間，${esc(lotsText())}的比例${spanPp === 0 ? '沒有變化'
+          : tint(spanPp, `${spanPp > 0 ? '增加' : '減少'} ${Math.abs(spanPp).toFixed(2)}pp`)}、
+        股東人數${peoplePct === null ? '無從比較'
+          : tint(peoplePct, `${peoplePct > 0 ? '增加' : '減少'} ${Math.abs(peoplePct).toFixed(1)}%`)}。`;
+
+  const draw = (LWC) => {
+    const labels = points.map((p) => p.d);
+    drawLine(LWC, $('#c-holder'), labels, [
+      { data: points.map((p) => bigAt(p.v)), color: HLINE.big, label: lotsText() },
+      // 門檻已經選在千張時，第二條線會與第一條完全重疊，畫了只是把圖例佔掉
+      ...(state.holderLots === 1000 ? [] : [
+        { data: points.map((p) => cumAt(p.v, TOP_LEVEL)), color: HLINE.top, label: '千張大戶' },
+      ]),
+      { data: points.map((p) => smallAt(p.v)), color: HLINE.small, label: '散戶 100 張以下' },
+    ], { suffix: ' %', emptyText: '無資料' });
+    drawLine(LWC, $('#c-holder-people'), labels, [
+      { data: points.map((p) => p.v[H_PEOPLE]), color: HLINE.people, label: '股東人數' },
+    ], { suffix: ' 人', emptyText: '無資料' });
+  };
+
+  return { points, first, last, statGrid, summary, ladder, weekly, draw };
+}
+
+async function renderHolderStock(view, index, code) {
+  const [series, meta] = await Promise.all([loadHolderStock(code), seriesFor(code)]);
+  if (!hasHolderSeries(series)) {
+    view.innerHTML = `<p class="hint">${esc(code)} 沒有集保資料。<br>
+      只有進過本站排行的個股才有序列，下市或合併的代號在集保那份 CSV 裡也查不到。<br>
+      <a class="linky" href="#/holders">← 回大戶清單</a></p>`;
+    return;
+  }
+  const { points, first, last, statGrid, summary, ladder, weekly, draw } = holderStockView(series);
+
   view.innerHTML = `
     <div class="controls">${pills('holderlots', HOLDER_LOTS, state.holderLots)}</div>
     <section class="card">
       <h2>${esc(meta.name || code)} <small>${esc(code)} · 集保資料日 ${esc(last.d)}</small></h2>
-      <div class="stat-grid">${stats
-        .map((s) => `<div class="stat"><b class="${s.cls || ''}">${s.b}</b><span>${s.span}</span></div>`)
-        .join('')}</div>
-      <p class="note">集保庫存 ${num(last.v[H_LOTS], 0)} 張 · 共 ${points.length} 個資料日（${esc(first.d)} 起）。
-        整段期間，${esc(lotsText())}的比例${spanPp === 0 ? '沒有變化'
-          : tint(spanPp, `${spanPp > 0 ? '增加' : '減少'} ${Math.abs(spanPp).toFixed(2)}pp`)}、
-        股東人數${peoplePct === null ? '無從比較'
-          : tint(peoplePct, `${peoplePct > 0 ? '增加' : '減少'} ${Math.abs(peoplePct).toFixed(1)}%`)}。</p>
+      ${statGrid}
+      <p class="note">${summary}</p>
     </section>
     <section class="card">
       <h2>各門檻一次看 <small>佔集保庫存數 %</small></h2>
@@ -4520,19 +5056,7 @@ async function renderHolderStock(view, index, code) {
       <a class="linky" href="#/stock/${esc(code)}">看這一檔的排名與 K 線</a></p>`;
 
   try {
-    const LWC = await LWChart.load();
-    const labels = points.map((p) => p.d);
-    drawLine(LWC, $('#c-holder'), labels, [
-      { data: points.map((p) => bigAt(p.v)), color: HLINE.big, label: lotsText() },
-      // 門檻已經選在千張時，第二條線會與第一條完全重疊，畫了只是把圖例佔掉
-      ...(state.holderLots === 1000 ? [] : [
-        { data: points.map((p) => cumAt(p.v, TOP_LEVEL)), color: HLINE.top, label: '千張大戶' },
-      ]),
-      { data: points.map((p) => smallAt(p.v)), color: HLINE.small, label: '散戶 100 張以下' },
-    ], { suffix: ' %', emptyText: '無資料' });
-    drawLine(LWC, $('#c-holder-people'), labels, [
-      { data: points.map((p) => p.v[H_PEOPLE]), color: HLINE.people, label: '股東人數' },
-    ], { suffix: ' 人', emptyText: '無資料' });
+    draw(await LWChart.load());
   } catch (err) {
     view.querySelectorAll('.chart-box').forEach((box) => {
       box.innerHTML = `<p class="hint">${esc(err.message)}</p>`;
