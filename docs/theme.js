@@ -27,7 +27,6 @@
 window.StockTheme = (function () {
   const KEY = 'stocktracker.theme';
   const root = document.documentElement;
-  const system = window.matchMedia('(prefers-color-scheme: dark)');
 
   /**
    * 使用者「指定」的模式，null 代表沒指定、跟著系統走。
@@ -43,14 +42,18 @@ window.StockTheme = (function () {
     }
   }
 
-  const systemMode = () => (system.matches ? 'dark' : 'light');
-  const resolve = () => pinned() || systemMode();
+  /*
+   * v132 起預設是深色（交易終端外觀是照深色設計的），不再跟著系統。亮色還在，撥一下
+   * 就記住；撥回深色＝回到預設，照下面 set() 的規則不留 key。
+   */
+  const defaultMode = () => 'dark';
+  const resolve = () => pinned() || defaultMode();
 
   /*
    * 手機會把網址列／狀態列染成 theme-color。三頁的 <meta> 原本寫死深色 #0f1216，
    * 亮色模式下就變成深色網址列配白色頁面，接縫很明顯。跟著切。
    */
-  const BAR = { light: '#ffffff', dark: '#0f1216' };
+  const BAR = { light: '#ffffff', dark: '#0b0e12' };
 
   function apply() {
     const mode = resolve();
@@ -66,14 +69,12 @@ window.StockTheme = (function () {
   /**
    * 指定模式。
    *
-   * 跟系統相同的選擇**不寫進 localStorage**——存的是「覆寫」，而一個跟系統一致的
-   * 覆寫不是覆寫。這不是省一個 key 的小聰明，是唯一一條回到「跟著系統」的路：
-   * 這顆開關只有兩段，使用者手癢按一下之後，若把選擇一律釘死，他就再也回不到自動
-   * 跟隨了（夜裡系統轉深色，這一頁還是白的）。撥回跟系統一樣的那一邊＝解除釘選。
+   * 跟預設相同的選擇**不寫進 localStorage**——存的是「覆寫」，跟預設一致的覆寫不是
+   * 覆寫。撥回深色＝解除釘選，之後預設若再改，沒動過開關的人會跟著新的預設走。
    */
   function set(mode) {
     try {
-      if (mode === systemMode()) localStorage.removeItem(KEY);
+      if (mode === defaultMode()) localStorage.removeItem(KEY);
       else localStorage.setItem(KEY, mode);
     } catch (err) {
       /* 記不住就只這一次有效，下次開頁回到跟著系統——比整個切換壞掉好 */
@@ -124,14 +125,6 @@ window.StockTheme = (function () {
     bar.appendChild(btn);
     paint(resolve());
   }
-
-  /*
-   * 沒指定過才跟著系統動。指定過的人半夜系統自己轉深色時，這一頁不該跟著翻——
-   * 他按那一下的意思就是「我要的跟系統不一樣」。
-   */
-  system.addEventListener('change', () => {
-    if (!pinned()) apply();
-  });
 
   /*
    * 同一個站開了兩個分頁時，另一頁撥了開關，這一頁要跟著換。storage 事件只在

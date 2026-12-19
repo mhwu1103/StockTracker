@@ -3369,7 +3369,7 @@ function instiRow(entry, seq, ranked) {
  */
 const instiList = (entries, ranked) => listOf(entries,
   (r, i) => instiRow(r, i + 1, ranked),
-  () => ({
+  (list) => ({
     href: (r) => `#/stock/${r.code}`,
     cols: [
       colSeq,
@@ -3385,8 +3385,19 @@ const instiList = (entries, ranked) => listOf(entries,
         (r) => widePct((ranked.get(r.code) || {}).changePct)),
       col('名次', W.back, 'w-num w-streak',
         (r) => { const s = ranked.get(r.code); return s ? s.rank : `${KEPT}+`; }),
+      { ...col('外資／投信', 'minmax(5rem, 1.2fr)', 'w-bars', (r) => instiBars(r, list)), opt: true },
     ],
   }));
+
+/**
+ * 外資（藍）與投信（紫）各一條，長度是那一邊的金額 ÷ 這張榜上「兩邊絕對值合計」最大的那一檔，
+ * 所以同一張榜上下可以比，兩邊誰出得多也一眼看得出來。賣超畫成空心框。
+ */
+function instiBars(r, list) {
+  const max = Math.max(...list.map((x) => Math.abs(x.fo) + Math.abs(x.tr)), 1e-9);
+  const bar = (v, cls) => `<i class="${cls}${v < 0 ? ' is-neg' : ''}" style="width:${((Math.abs(v) / max) * 100).toFixed(1)}%"></i>`;
+  return `<span class="insti-bars" title="外資 ${num(r.fo, 1)} 億 · 投信 ${num(r.tr, 1)} 億">${bar(r.fo, 'fo')}${bar(r.tr, 'tr')}</span>`;
+}
 
 /** 這一頁共用的一段話：這些數字能講什麼、不能拿它講什麼。 */
 const INSTI_CAVEAT = `個股的金額是<b>估算</b>的：官方的三大法人日報表從頭到尾只有股數，
@@ -3437,29 +3448,32 @@ async function renderInsti(view) {
   const foBuy = instiAgainst(rows, 'foBuy', min);
   const foSell = instiAgainst(rows, 'foSell', min);
 
-  // 統計格一排三個，所以要嘛三個、要嘛六個：兩個市場 × 三邊法人剛好排滿兩排
-  const stats = [];
-  for (const market of markets) {
-    const total = today[market] || {};
-    for (const [key, label] of [['fo', '外資'], ['tr', '投信'], ['de', '自營商']]) {
-      stats.push({
-        b: signedOku(total[key]),
-        span: `${MARKET_TAGS[market]}${label}`,
-        cls: trend(total[key]),
-      });
-    }
-  }
-
+  // 統計格一排六個：頁首範圍裡三邊法人的全市場合計（官方金額），接著同買、同賣、對作幾檔。
+  // 上市、上櫃各自的數字收在格子的 title 裡（滑過去看得到）
   const both = new Set([...buys, ...sells].map((r) => r.code));
   const against = new Set([...foBuy, ...foSell].map((r) => r.code));
+  const stats = [['fo', '外資'], ['tr', '投信'], ['de', '自營商']].map(([key, label]) => {
+    const parts = markets.map((m) => [m, (today[m] || {})[key]]).filter(([, v]) => v !== undefined && v !== null);
+    const sum = parts.length ? parts.reduce((n, [, v]) => n + v, 0) : null;
+    return {
+      b: sum === null ? '—' : signedOku(sum),
+      span: `${scopeLabel()}${label}`,
+      cls: trend(sum),
+      title: parts.map(([m, v]) => `${MARKET_TAGS[m]} ${signedOku(v)}`).join(' · '),
+    };
+  });
+  stats.push({ b: `${buys.length} 檔`, span: '同買', cls: '' },
+    { b: `${sells.length} 檔`, span: '同賣', cls: '' },
+    { b: `${against.size} 檔`, span: '對作', cls: '' });
   view.innerHTML = `
     ${controls}
     <section class="card">
       <h2>三大法人買賣超 <small>${esc(state.date)} ${esc(scopeLabel())} · 同買 ${buys.length} 檔、同賣 ${sells.length} 檔、對作 ${against.size} 檔</small></h2>
-      <div class="stat-grid">${stats
-        .map((s) => `<div class="stat"><b class="${s.cls}">${s.b}</b><span>${s.span}</span></div>`)
+      <div class="stat-grid stat-grid--6">${stats
+        .map((s) => `<div class="stat"${s.title ? ` title="${esc(s.title)}"` : ''}><b class="${s.cls}">${s.b}</b><span>${s.span}</span></div>`)
         .join('')}</div>
-      <p class="note">上面那幾格是<b>官方</b>的全市場買賣超金額${today.e ? '（這一天官方彙總表抓不到，用估算值代替）' : ''}。
+      <details class="stock-more"><summary>門檻怎麼算、對作怎麼排</summary>
+      <p class="note">前三格是<b>官方</b>的全市場買賣超金額${today.e ? '（這一天官方彙總表抓不到，用估算值代替）' : ''}，上市、上櫃各自多少滑過去看。
         「外資」含外資自營商，「自營商」含自行買賣與避險，與市場上引用的口徑一致。</p>
       <p class="note">下面兩張榜的門檻是<b>兩邊各自</b>都要達到 ${min} 億：外資買超 ${min} 億以上
         <b>而且</b>投信也買超 ${min} 億以上才算同買。不是合計達到就算 ——
@@ -3473,6 +3487,7 @@ async function renderInsti(view) {
         「這一檔現在有分歧」。對作榜<b>依較小的那一邊排序</b>：合計在這裡接近零（兩邊互相
         抵消），拿它排序等於隨機；外資買 50 億配投信賣 0.5 億，與外資買 5 億配投信賣 5 億，
         後者才是真的兩邊都下了重手。</p>
+      </details>
     </section>
     ${listCard('外資投信同買', `兩邊各自都買超 ${min} 億以上 · 依合計排序 · 取前 ${INSTI_TOP}`,
       instiList(buys.slice(0, INSTI_TOP), ranked),
@@ -7247,8 +7262,10 @@ function btStripHTML(stats, cfg) {
     `<li><b>${esc(k)}</b>：同一天兩邊相減 <span class="${trend(p.d)}">${btPct(p.d)}</span>（t ${num(p.t, 1)}，${p.days} 天）——
       ${Math.abs(p.t) >= 2 ? '方向有分別' : '方向看不出分別，兩邊的漲跌主要是那一群股票本身'}</li>`).join('');
   return `<details class="card bt-strip">
-    <summary><b>歷史回測</b> ${esc(n0)}：20 日扣成本 <span class="${trend(r0.net)}">${btPct(r0.net)}</span>
-      <span class="bt-v is-${v0.cls}">${v0.text}</span></summary>
+    <summary><span class="bt-chip">歷史回測</span><span class="bt-what">${esc(n0)} 之後 20 日，扣成本</span>
+      <b class="bt-num ${trend(r0.net)}">${btPct(r0.net)}</b>
+      <span class="bt-v is-${v0.cls}">${v0.text}</span>
+      <span class="bt-meta">t ${num(r0.t, 1)} · 贏中位數 ${r0.hit}% · ${num(r0.n, 0)} 筆</span></summary>
     <div class="table-wrap"><table class="bt-table"><thead><tr><th>訊號</th><th>20 日超額</th><th>扣成本</th>
       <th>贏中位數</th><th>t</th><th></th></tr></thead><tbody>${body}</tbody></table></div>
     ${pairs ? `<ul class="bt-pairs">${pairs}</ul>` : ''}
@@ -7268,8 +7285,12 @@ function btStrip(view, routeView) {
     if (!stats || location.hash !== hash || view.querySelector(':scope > .bt-strip')) return;
     const html = btStripHTML(stats, cfg);
     if (!html) return;
+    // 切換列後面緊接著的那排篩選（門檻、天數）跟切換列算同一列（桌面版並排），回測接在它們後面
     const tops = view.querySelectorAll(':scope > .family, :scope > .family__presets, :scope > .family__tip');
-    if (tops.length) tops[tops.length - 1].insertAdjacentHTML('afterend', html);
+    let at = tops.length ? tops[tops.length - 1] : null;
+    if (at && at.classList.contains('family') && at.nextElementSibling
+      && at.nextElementSibling.classList.contains('controls')) at = at.nextElementSibling;
+    if (at) at.insertAdjacentHTML('afterend', html);
     else view.insertAdjacentHTML('afterbegin', html);
   });
 }
@@ -7431,6 +7452,38 @@ function paintChrome() {
   const banner = $('#stale');
   banner.hidden = stale < STALE_DAYS;
   banner.textContent = banner.hidden ? '' : `⚠ 最新資料只到 ${idx.latest}，已 ${stale} 天沒有更新`;
+
+  paintTape();
+}
+
+/**
+ * 頁首下面的成交值跑馬燈：頁首選的那一天、那個範圍的前 20 名，點了進個股頁。
+ * 內容抄兩份接在一起，CSS 往左捲一半就無縫接回開頭。同一天同一範圍不重畫，動畫才不會每次換頁都從頭跑。
+ */
+const TAPE_N = 20;
+let tapeKey = null;
+async function paintTape() {
+  const key = `${state.scope}/${state.date}`;
+  if (key === tapeKey) return;
+  tapeKey = key;
+  let tape = $('.tape');
+  if (!tape) {
+    tape = document.createElement('div');
+    tape.className = 'tape';
+    tape.setAttribute('aria-label', '成交值前 20 名');
+    $('#subtabs').after(tape);
+  }
+  const day = await loadDaily(state.date).catch(() => null);
+  if (key !== tapeKey) return;
+  if (!day || !day.stocks) { tape.hidden = true; return; }
+  const items = day.stocks.filter((s) => s.rank <= TAPE_N).sort((a, b) => a.rank - b.rank).map((s) => {
+    const p = s.changePct;
+    const chg = p === null || p === undefined ? '—' : `${p > 0 ? '+' : ''}${p.toFixed(2)}%`;
+    return `<a href="#/stock/${esc(s.code)}"><b>${esc(s.code)}</b>${esc(s.name)} ${num(s.close, s.close < 100 ? 2 : 1)} <span class="${trend(p)}">${chg}</span></a>`;
+  }).join('');
+  tape.hidden = false;
+  // 第二份只是為了無縫接回開頭，讀屏與 Tab 鍵都跳過
+  tape.innerHTML = `<div class="tape__run">${items}<span class="tape__dup" aria-hidden="true" inert>${items}</span></div>`;
 }
 
 /**

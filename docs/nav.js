@@ -358,6 +358,34 @@ window.StockNav = (function () {
   const tabsEl = document.querySelector('.tabs');
   if (tabsEl) tabsEl.parentNode.insertBefore(search, tabsEl);
 
+  /*
+   * ## 桌面：群組與搜尋搬進頁首那一列
+   *
+   * 電腦版是「交易終端」的頂列：站名｜六個群組｜搜尋｜範圍、日期、主題，一列排完。
+   * 這幾樣在 DOM 裡是 header 外面的兄弟（手機上群組是底部的分頁列、搜尋是展開的一條），
+   * CSS 沒辦法把兄弟塞進另一個元素的 flex 列裡，所以寬螢幕時把兩個節點搬進
+   * .app-bar__top（站名後面），變窄就搬回原位。搬的是同一個節點，事件與狀態都跟著走。
+   */
+  const DESK_MQ = window.matchMedia('(min-width: 1024px)');
+  const homeTop = document.querySelector('.app-bar__top');
+  const homeMark = document.createComment('nav-home');
+  if (tabsEl && homeTop) {
+    tabsEl.parentNode.insertBefore(homeMark, search);
+    const placeNav = () => {
+      if (DESK_MQ.matches) {
+        const h1 = homeTop.querySelector('h1');
+        const after = h1 ? h1.nextSibling : homeTop.firstChild;
+        homeTop.insertBefore(tabsEl, after);
+        homeTop.insertBefore(search, tabsEl.nextSibling);
+      } else if (tabsEl.parentNode === homeTop) {
+        homeMark.parentNode.insertBefore(search, homeMark.nextSibling);
+        search.parentNode.insertBefore(tabsEl, search.nextSibling);
+      }
+    };
+    placeNav();
+    DESK_MQ.addEventListener('change', placeNav);
+  }
+
   const input = search.querySelector('input');
   const list = search.querySelector('ul');
   let hits = [];

@@ -181,6 +181,47 @@
       <small>${label}</small><b>${big}</b><span>${sub}</span></a>`;
   }
 
+  /**
+   * 加權指數那一格：指數、漲跌、近 60 日走勢線，底下四個數字（60 日高、距高點、成交值、交易檔數）。
+   * 走勢線是純 SVG 折線（不載圖表庫），60 個點、寬高用 viewBox 縮放。
+   */
+  const SPARK_N = 60;
+  function paintTaiex(box, tx, day, latest) {
+    if (!tx || !tx.c || tx.c.length < 2) { box.innerHTML = none(); return; }
+    const c = tx.c.slice(-SPARK_N);
+    const d = tx.d.slice(-SPARK_N);
+    const last = c[c.length - 1];
+    const chg = last - c[c.length - 2];
+    const pct = (chg / c[c.length - 2]) * 100;
+    let hi = 0; let lo = 0;
+    c.forEach((v, i) => { if (v > c[hi]) hi = i; if (v < c[lo]) lo = i; });
+    const W = 600; const H = 150; const pad = 6;
+    const span = c[hi] - c[lo] || 1;
+    const pts = c.map((v, i) => `${((i / (c.length - 1)) * W).toFixed(1)} ${(pad + ((c[hi] - v) / span) * (H - 2 * pad)).toFixed(1)}`);
+    const line = `M${pts.join(' L')}`;
+    const fmt = (v) => Math.round(v).toLocaleString('en-US');
+    const dd = (last / c[hi] - 1) * 100;
+    const stat = (k, v, cls = '') => `<div><small>${k}</small><b class="num ${cls}">${v}</b></div>`;
+    box.innerHTML = `<div class="today-taiex">
+      <div class="today-taiex__head">
+        <b class="num">${last.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</b>
+        <em class="num ${trend(chg)}">${chg > 0 ? '▲' : chg < 0 ? '▼' : ''} ${Math.abs(chg).toFixed(2)}　${pctText(pct, 2)}</em>
+      </div>
+      <svg class="today-taiex__spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img"
+        aria-label="加權指數近 ${c.length} 個交易日走勢：${md(d[hi])} 高點 ${fmt(c[hi])}，${md(d[lo])} 低點 ${fmt(c[lo])}，最新 ${fmt(last)}">
+        <path d="${line} L${W} ${H} L0 ${H} Z" class="today-taiex__area"/>
+        <path d="${line}" class="today-taiex__line" vector-effect="non-scaling-stroke"/>
+      </svg>
+      <div class="today-taiex__axis num"><span>${md(d[0])}</span><span>${md(d[hi])} 高 · ${md(d[lo])} 低</span><span>${md(d[d.length - 1])}</span></div>
+      <div class="today-taiex__stats">
+        ${stat('60 日高', fmt(c[hi]))}
+        ${stat('距高點', pctText(dd), trend(dd))}
+        ${stat('成交值', day && day.marketValue ? `${fmt(day.marketValue / 1e8)} 億` : '—')}
+        ${stat('交易檔數', day && day.marketCount ? fmt(day.marketCount) : '—')}
+      </div>
+    </div>`;
+  }
+
   function paintState(box, latest, strategy, taiex, fut) {
     const cells = [];
     const R = strategy && strategy.regime;
@@ -489,6 +530,35 @@
   }
 
   // ------------------------------------------------------------------------
+  // 成交值前十：每列帶一條成交值長條（以第一名為滿格），點列進個股頁
+  // ------------------------------------------------------------------------
+  async function paintTop(box, latest) {
+    const today = await soft(loadDaily(latest));
+    if (!box.isConnected) return;
+    if (!today || !today.stocks) { box.innerHTML = none(); return; }
+    const top = today.stocks.filter((s) => s.rank <= 10).sort((a, b) => a.rank - b.rank);
+    if (!top.length) { box.innerHTML = none(); return; }
+    const max = top[0].value || 1;
+    const share = today.marketValue ? (top.reduce((n, s) => n + s.value, 0) / today.marketValue) * 100 : null;
+    const rows = top.map((s) => {
+      const pct = s.changePct;
+      const tone = trend(pct);
+      return `<tr>
+        <td class="num today-top__rank">${s.rank}</td>
+        <td><a class="today-stock" href="#/stock/${esc(s.code)}">${esc(s.name)}</a> <small class="today-sub num">${esc(s.code)}</small></td>
+        <td class="num">${num(s.close, s.close < 100 ? 2 : s.close < 1000 ? 1 : 0)}</td>
+        <td class="num ${tone}">${pctText(pct, 2)}</td>
+        <td class="num">${num(s.value / 1e8, 0)}</td>
+        <td class="today-top__bar"><i class="${tone}" style="width:${((s.value / max) * 100).toFixed(1)}%"></i></td>
+      </tr>`;
+    }).join('');
+    box.innerHTML = `<div class="tbl-wrap"><table class="today-top">
+      <thead><tr><th>#</th><th>名稱</th><th>收盤</th><th>漲跌</th><th>成交值（億）</th><th></th></tr></thead>
+      <tbody>${rows}</tbody></table></div>
+      ${share !== null ? `<p class="note">前十名合計佔全市場成交值 ${share.toFixed(0)}%。</p>` : ''}`;
+  }
+
+  // ------------------------------------------------------------------------
   // 昨夜國際
   // ------------------------------------------------------------------------
   function paintWorld(box, cross) {
@@ -552,8 +622,10 @@
           stale >= STALE_DAYS ? ` · <b class="rule-bad">已 ${stale} 天沒有更新</b>` : ''}${
           state.date !== latest ? ` · <b class="rule-bad">本頁固定看最新一天，不跟頁首選的 ${md(state.date)}</b>` : ''}</span>
       </div>
+      ${card('taiex', '加權指數', '近 60 日', '#/market')}
       ${card('state', '大盤狀態', '', '')}
       ${card('act', '明天要做的事', '三套策略', 'strategy.html')}
+      ${card('top', '成交值前十', '', '#/rank')}
       ${card('mine', '我的股票', '持股＋自選，只列今天有事的', '#/grid')}
       ${card('disp', '明天開始處置', '', 'disposal.html')}
       ${card('move', '今天什麼在動', '', '')}
@@ -561,7 +633,7 @@
     </div>`;
 
     const boxes = {};
-    for (const k of ['state', 'act', 'mine', 'disp', 'move', 'world']) boxes[k] = view.querySelector(`#tc-${k} .today-body`);
+    for (const k of ['taiex', 'state', 'act', 'top', 'mine', 'disp', 'move', 'world']) boxes[k] = view.querySelector(`#tc-${k} .today-body`);
 
     const P = {
       strategy: soft(fetchOnce(`${DATA}/strategy.json`)),
@@ -577,6 +649,9 @@
     };
 
     const jobs = [
+      Promise.all([P.taiex, soft(loadDaily(latest))])
+        .then(([t, d]) => guard(boxes.taiex, () => paintTaiex(boxes.taiex, t, d, latest)))
+        .catch(fail(boxes.taiex)),
       Promise.all([P.strategy, P.taiex, P.fut])
         .then(([s, t, f]) => guard(boxes.state, () => paintState(boxes.state, latest, s, t, f)))
         .catch(fail(boxes.state)),
@@ -585,6 +660,7 @@
         .catch(fail(boxes.act)),
       P.disposal.then((d) => guard(boxes.disp, () => paintDisposal(boxes.disp, d, latest))).catch(fail(boxes.disp)),
       paintMoving(boxes.move, latest).catch(fail(boxes.move)),
+      paintTop(boxes.top, latest).catch(fail(boxes.top)),
       P.cross.then((c) => guard(boxes.world, () => paintWorld(boxes.world, c))).catch(fail(boxes.world)),
       Promise.all([P.strategy, P.disposal, P.taiex])
         .then(([s, d, t]) => paintMine(boxes.mine,

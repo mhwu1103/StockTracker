@@ -166,6 +166,71 @@ function stockSignalsHtml(rows, factors, insti, stats) {
       （選股頁頂上的「歷史回測」），跟這一檔的漲跌不是同一把尺，只用來看方向。這不是勝率保證，個股的樣本很小。</p>`;
 }
 
+/**
+ * 桌面版 K 線右邊那一欄的精簡版過去訊號：只有「訊號｜次｜平均｜上漲」四欄，
+ * 第一列是對照組（這檔隨便哪天買、一樣抱 20 天），比對照組好的那幾列標紅。
+ * 完整的表（全市場超額、未滿 20 天、最近 10 次）在下面那段「過去訊號」。
+ */
+function stockSignalsCompact(rows, factors, insti) {
+  if (rows.length < 80) return '<p class="hint">K 線不到 80 天，均線與 MACD 還沒暖身完，先不算。</p>';
+  const { ev, fwd } = stockSignalEvents(rows, factors, insti);
+  const base = [];
+  for (let i = 0; i < rows.length; i += 1) { const f = fwd(i); if (f && f.done) base.push(f.r); }
+  const baseAvg = sigAvg(base);
+  const upOf = (list) => (list.length ? (list.filter((x) => x > 0).length / list.length) * 100 : null);
+  const pct = (v) => (v === null ? '—' : `${v > 0 ? '+' : ''}${num(v, 1)}%`);
+  let best = null;
+  const body = SIG_DEFS.map(([k, , short]) => {
+    const done = ev[k].map((i) => fwd(i)).filter((f) => f && f.done).map((f) => f.r);
+    const avg = sigAvg(done);
+    const few = done.length < 5;
+    const beat = !few && avg !== null && baseAvg !== null && avg > baseAvg;
+    if (beat && (!best || avg > best.avg)) best = { short, avg };
+    const up = upOf(done);
+    return `<tr class="${few ? 'is-few' : ''}"><th>${esc(short)}</th><td>${done.length}</td>
+      <td class="${beat ? 'up' : ''}">${pct(avg)}</td><td>${up === null ? '—' : `${num(up, 0)}%`}</td></tr>`;
+  }).join('');
+  const baseUp = upOf(base);
+  return `<p class="sig-base"><span>隨便哪天買（對照）</span><b>${pct(baseAvg)} · ${baseUp === null ? '—' : `${num(baseUp, 0)}%`}</b></p>
+    <table class="sig-mini"><thead><tr><th>訊號</th><th>次</th><th>平均</th><th>上漲</th></tr></thead><tbody>${body}</tbody></table>
+    <p class="note">比對照組好、而且至少 5 次的才標紅${best ? `：${esc(best.short)}（${pct(best.avg)}）最明顯` : '，這一檔目前沒有'}。
+      完整的表在下面「過去訊號」。</p>`;
+}
+
+/** 外資近 10 個有資料的交易日：上紅下綠的長條，金額是估算（股數 × 收盤） */
+function stockFo10Html(instiAll) {
+  const last = instiAll.slice(-10);
+  if (!last.length) return '<p class="hint">這一檔沒有法人資料。</p>';
+  const max = Math.max(...last.map((r) => Math.abs(r.fo)), 1e-9);
+  const sum = last.reduce((n, r) => n + r.fo, 0);
+  const lab = (v) => (Math.abs(v) >= 10 ? num(v, 0) : num(v, 1));
+  const cols = last.map((r) => {
+    const h = `${Math.round((Math.abs(r.fo) / max) * 100)}%`;
+    return `<div class="fo10__col" title="${esc(r.date)} 外資 ${num(r.fo, 1)} 億">
+      <div class="fo10__up">${r.fo > 0 ? `<span>+${lab(r.fo)}</span><i style="height:${h}"></i>` : ''}</div>
+      <div class="fo10__dn">${r.fo < 0 ? `<i style="height:${h}"></i><span>${lab(r.fo)}</span>` : ''}</div>
+      <small>${esc(r.date.slice(5).replace('-', '/'))}</small></div>`;
+  }).join('');
+  return `<p class="fo10__sum">合計 <b class="${trend(sum)}">${sum > 0 ? '+' : ''}${num(sum, 0)} 億</b></p>
+    <div class="fo10">${cols}</div>`;
+}
+
+/** 今天的重點：三大法人當天、收盤對 20 日線、成交量 */
+function stockKeyHtml(instiToday, series, date) {
+  const i = series.length - 1;
+  const bar = i >= 0 && series[i].date === date ? series[i] : null;
+  const ma20 = series.length >= 20 ? series.slice(-20).reduce((n, r) => n + r.c, 0) / 20 : null;
+  const oku = (v) => (v === undefined || v === null ? '—' : `<b class="${trend(v)}">${v > 0 ? '+' : ''}${num(v, 1)} 億</b>`);
+  const line = (k, v) => `<p class="key-line"><span>${k}</span>${v}</p>`;
+  return [
+    line('外資', oku(instiToday && instiToday.fo)),
+    line('投信', oku(instiToday && instiToday.tr)),
+    line('自營商', oku(instiToday && instiToday.de)),
+    line('收盤／20 日線', bar && ma20 ? `<b class="${trend(bar.c - ma20)}">${num(bar.c, bar.c < 100 ? 2 : 0)} / ${num(ma20, ma20 < 100 ? 2 : 0)}</b>` : '<b>—</b>'),
+    line('成交量', bar && bar.v ? `<b>${num(bar.v, 0)} 張</b>` : '<b>—</b>'),
+  ].join('');
+}
+
 /** el 捲到可視範圍附近（上下各多 400px）才跑 fn，只跑一次 */
 function stockWhenNear(el, fn) {
   if (!el) return;
@@ -555,7 +620,8 @@ async function renderStock(view, code) {
 
   const watched = state.watch.has(code);
   view.dataset.stock = code;
-  view.innerHTML = `
+  // 外面包一層 .stock-page：桌面版的兩欄格線（K 線｜判定與過去訊號）掛在它上面（style.css）
+  view.innerHTML = `<div class="stock-page">
     ${stockAnchors(sections)}
     <section class="card stock-head" id="sec-head">
       <div class="stock-head__top">
@@ -608,6 +674,18 @@ async function renderStock(view, code) {
         : `<div class="controls">${pills('span', SPANS, state.span)}</div>
            <p class="hint">這一段期間沒有四價資料。K 線的資料${klineStart ? `自 ${klineStart} 起` : '尚未產生'}，
            較早的日子只有成交值排行。</p>`}
+    </section>
+    <section class="card stock-mini" id="sec-sigmini">
+      <h2>過去訊號 <small>之後 20 日</small></h2>
+      <div id="sigmini-body"><p class="hint">載入中…</p></div>
+    </section>
+    <section class="card stock-mini" id="sec-fo10">
+      <h2>外資買賣超 <small>近 10 個交易日 · 億（估算）</small></h2>
+      ${stockFo10Html(instiAll)}
+    </section>
+    <section class="card stock-mini" id="sec-key">
+      <h2>今天的重點 <small>${esc(state.date)}</small></h2>
+      ${stockKeyHtml(instiToday, series, state.date)}
     </section>
     <section class="card" id="sec-judge">
       <h2>規則判定 <small>三派各自怎麼看這一檔</small></h2>
@@ -717,7 +795,7 @@ async function renderStock(view, code) {
       <h2>成交值走勢 <small>億元</small></h2>
       <div class="chart-box lwc" id="c-value"></div>
     </section>` : ''}
-    </div>`;
+    </div></div>`;
   if (reopen.size) {
     view.querySelectorAll('details > summary').forEach((el) => {
       if (reopen.has(el.textContent.trim())) el.parentElement.open = true;
@@ -727,18 +805,35 @@ async function renderStock(view, code) {
 
   // 過去訊號：點開才載全部 K 線（月檔有快取，畫週／月 K 時載過就不用再抓）
   const sigBox = $('#sec-sigs');
+  // 過去訊號要全部 K 線：完整那段點開才載；桌面版右欄的精簡版一進來就載（同一份、只抓一次）
+  let sigData = null;
+  const loadSigData = () => {
+    if (!sigData) {
+      sigData = (async () => {
+        const rows = fillCandles(await loadKlineAuto(code, market, '0000-01', state.date.slice(0, 7)))
+          .filter((r) => r.date <= state.date && r.o);
+        const [ex, stats] = await Promise.all([
+          rows.length ? loadStockEvents(code, rows[0].date, rows[rows.length - 1].date) : { factors: {} },
+          loadSignalStats()]);
+        return { rows, factors: ex.factors || {}, stats };
+      })();
+    }
+    return sigData;
+  };
+  const mini = $('#sigmini-body');
+  if (mini && wide.matches) {
+    loadSigData().then(({ rows, factors }) => {
+      if (paint === stockPaint && mini.isConnected) mini.innerHTML = stockSignalsCompact(rows, factors, instiAll);
+    }).catch((err) => { if (mini.isConnected) mini.innerHTML = `<p class="hint">${esc(err.message)}</p>`; });
+  }
   if (sigBox) {
     const paintSigs = async () => {
       if (!sigBox.open || sigBox.dataset.done) return;
       sigBox.dataset.done = '1';
       const body = $('#sigs-body');
       try {
-        const rows = fillCandles(await loadKlineAuto(code, market, '0000-01', state.date.slice(0, 7)))
-          .filter((r) => r.date <= state.date && r.o);
-        const [ex, stats] = await Promise.all([
-          rows.length ? loadStockEvents(code, rows[0].date, rows[rows.length - 1].date) : { factors: {} },
-          loadSignalStats()]);
-        if (paint === stockPaint && body.isConnected) body.innerHTML = stockSignalsHtml(rows, ex.factors || {}, instiAll, stats);
+        const { rows, factors, stats } = await loadSigData();
+        if (paint === stockPaint && body.isConnected) body.innerHTML = stockSignalsHtml(rows, factors, instiAll, stats);
       } catch (err) {
         if (body.isConnected) body.innerHTML = `<p class="hint">${esc(err.message)}</p>`;
       }
