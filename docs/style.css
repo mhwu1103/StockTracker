@@ -3512,6 +3512,51 @@ a.today-stock:hover { color: var(--accent); }
 .val-defs dd { margin: 4px 0 0; color: var(--muted); line-height: 1.6; }
 .val-defs dd b { color: var(--text); }
 
+/* 價值紀律的分頁裡分幾段（挑哪一檔＝估值／本益比／存股）：第二排藥丸比第一排小一號，看得出是同一頁裡的段 */
+.val-secs { padding: 8px 14px 0; }
+.val-secs .pill { min-height: 32px; padding: 4px 12px; font-size: 12px; }
+.val-secs .pill.active { background: transparent; color: var(--accent); font-weight: 600; }
+
+/*
+ * 「這一頁在講什麼」說明卡：原生 <details>，預設收合，點標題才展開。
+ * 收起來時整張卡只剩一行，手機第一屏留給結果。
+ */
+details.explain > summary { cursor: pointer; padding: 10px 14px; font-size: 13px; color: var(--accent); }
+details.explain[open] > summary { border-bottom: 1px solid var(--line); }
+
+/* 三套策略「今天」：三套各一張卡，上下並排 */
+.stg-card .today-act { border-bottom: 1px solid var(--line); }
+.stg-card .today-act em { font-style: normal; font-variant-numeric: tabular-nums; font-size: 12px; }
+.stg-more > summary { cursor: pointer; padding: 8px 14px; font-size: 13px; color: var(--accent); }
+.stg-more[open] > summary { border-bottom: 1px solid var(--line); }
+.stg-more__body > .gy-sec { margin-left: 14px; }
+.stg-head { display: flex; flex-wrap: wrap; align-items: center; margin-bottom: 10px; }
+.stg-head > .cyc-tabs { margin-bottom: 0; padding-bottom: 10px; }
+.stg-head > details.explain { margin-left: auto; }
+.stg-head > details.explain[open] { flex-basis: 100%; margin-left: 0; }
+.stg-src { margin-left: 4px; font-size: 12px; color: var(--accent); text-decoration: none; white-space: nowrap; }
+.stg-card { margin-bottom: 10px; }
+.stg-card > h2 { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; padding: 8px 14px; }
+.stg-card .stg-more > summary, .stg-regime > .stg-more > summary { padding: 6px 14px; }
+.stg-regime { margin-bottom: 10px; }
+.stg-card > h2 .today-tag { margin-right: 0; font-weight: 400; }
+.stg-links { display: flex; gap: 12px; margin-left: auto; font-size: 12px; font-weight: 400; }
+.stg-links a { color: var(--accent); text-decoration: none; }
+.stg-go { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; cursor: pointer; }
+.stg-regime > .stg-more > summary { color: var(--text); line-height: 1.7; }
+.stg-regime .rule-level { margin: 0; }
+.stg-card > h2 small em { font-style: normal; font-variant-numeric: tabular-nums; }
+/* 價值紀律分頁列那張卡：「這一頁在講什麼」與只有說明的段的「這一段在講什麼」並排一行，打開的那個佔滿整行 */
+/* 手機一屏要擠下三套：卡片間距與標題收緊；持股名單收進「訊號明細與實盤持股」（標題列已有持股數與空位） */
+@media (max-width: 767px) {
+  .stg-head, .stg-regime, .stg-card { margin-bottom: 6px; }
+  .stg-card > h2 { padding: 6px 12px; }
+  .stg-card .stg-more > summary, .stg-regime > .stg-more > summary { padding: 4px 12px; }
+  .stg-card .stg-hold { display: none; }
+}
+.val-explains { display: flex; flex-wrap: wrap; }
+.val-explains > details[open] { flex-basis: 100%; }
+
 /* ---------- 個股頁：一檔股票的所有資訊（app.js 的 renderStock） ---------- */
 /* 頁頂的錨點列：點了捲到那一段。手機黏在頁首下面（top 由 app.js 量頁首高度後填），
    桌面黏在窗格上緣（跟 .thead 一樣往上推一個窗格留白） */
