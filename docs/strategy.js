@@ -324,7 +324,7 @@ function stratCard(key, label, d, next) {
       <p><span class="today-k">明天賣</span>${sells.length ? sells.join('、') : '<span class="today-sub">沒有</span>'}</p>
       <p class="stg-hold"><span class="today-k">持股</span>${hold}</p>
     </div>
-    <details class="stg-more" data-fold="${key}"${open ? ' open' : ''}>
+    <details class="stg-more" data-stg="${key}"${open ? ' open' : ''}>
       <summary>訊號明細與實盤持股</summary>
       <div class="stg-more__body">${open ? todayDetail(d, key) : ''}</div>
     </details>
@@ -606,8 +606,8 @@ function bind() {
   // 明細第一次打開才畫（三套全畫出來很長）；記住開著的，按「再列」重畫時不會收起來
   $('#view').addEventListener('toggle', (ev) => {
     const el = ev.target;
-    if (!el.matches || !el.matches('details[data-fold]')) return;
-    const key = el.dataset.fold;
+    if (!el.matches || !el.matches('details[data-stg]')) return;
+    const key = el.dataset.stg;
     if (el.open) {
       state.open.add(key);
       const body = el.querySelector('.stg-more__body');
