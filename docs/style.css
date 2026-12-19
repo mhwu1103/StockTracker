@@ -3137,6 +3137,9 @@ a.today-stock:hover { color: var(--accent); }
 .cyc-tag--none { --tone: var(--muted); }
 
 .cyc-controls { padding: 12px 14px 0; flex-direction: column; }
+/* 篩選中的 ✕ 標籤：藥丸收進抽屜後另起一列，電腦版要跟藥丸照舊只隔一個 gap（8px） */
+.cyc-controls.cyc-chips { padding-top: 0; margin-top: -4px; }
+@media (max-width: 767px) { .cyc-controls.cyc-chips { margin-top: 8px; } }
 .cyc-chip {
   padding: 6px 12px;
   min-height: 34px;
@@ -3749,6 +3752,26 @@ details.pair-note.explain[open] > summary > h2::after { transform: rotate(90deg)
   .cdrawer__panel > .controls { margin-bottom: 0; }
   html.cdrawer-on,
   html.cdrawer-on body { overflow: hidden; }
+
+  /* 技術選股、籌碼選股結果上面那張漏斗卡：命中幾檔已經寫在鈕上與清單標題，
+     手機上標題列與「一條都沒下」那段不畫，漏斗攤成一行（全部 200 › 站上 20 日 48 › …），
+     下載／分享那一列貼在它底下，第一屏多留給結果 */
+  .funnel-card { margin-bottom: 6px; }
+  .funnel-card > h2,
+  .funnel-card > .funnel-empty { display: none; }
+  .funnel-card > .funnel {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 8px;
+    margin: 0;
+    padding: 8px 14px;
+  }
+  .funnel-card > .funnel li { padding: 0; border: 0; gap: 4px; font-size: 12px; }
+  .funnel-card > .funnel li b { font-size: 13px; }
+  .funnel-card > .funnel li + li::before { content: '›'; color: var(--muted); }
+  .funnel-card > .funnel-empty + details.explain { border-top: 0; }
+  .funnel-card > details.explain > summary { padding: 8px 14px; }
+  .funnel-card + .tools { margin: 0 0 6px; }
 }
 
 @media (max-width: 767px) and (prefers-reduced-motion: no-preference) {

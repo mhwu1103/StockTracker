@@ -2541,12 +2541,12 @@ async function renderCombo(view) {
     ${condDrawer('combo', steps, hit.length,
     `<div class="conds">${COMBO_CONDS.map((c) => comboCond(c, picks, pool)).join('')}</div>`)}
     ${hasOpen ? '' : `<p class="hint">${state.date} 的資料沒有開盤價，「K 棒」那一排篩不到東西。</p>`}
-    <section class="card">
+    <section class="card funnel-card">
       <h2>技術組合 <small>${esc(state.date)} 榜上前 ${TOP} 名 · 命中 ${hit.length} 檔</small></h2>
       ${steps.length ? `<ol class="funnel">
         <li><span>全部</span><b>${pool.length}</b></li>
         ${steps.map((s) => `<li><span>${esc(s.label)}</span><b>${s.n}</b></li>`).join('')}
-      </ol>` : `<p class="note">目前<b>一條條件都沒下</b>，所以這裡是榜上全部的 ${pool.length} 檔。
+      </ol>` : `<p class="note funnel-empty">目前<b>一條條件都沒下</b>，所以這裡是榜上全部的 ${pool.length} 檔。
         每排預設「不限」，選幾排就是取它們的<b>交集</b>。</p>`}
       <details class="explain" data-fold="combo-tip" data-fold-first="0">
         <summary>條件旁的小數字與「近 N 日」怎麼讀</summary>
@@ -6464,13 +6464,13 @@ async function renderRadar(view) {
 
   view.innerHTML = `
     ${controls}
-    <section class="card">
+    <section class="card funnel-card">
       <h2>籌碼雷達 <small>${esc(state.date)} ${esc(scopeLabel())} · 命中 ${hit.length} 檔</small></h2>
       ${steps.length ? `<ol class="funnel">
         <li><span>全部</span><b>${rows.length}</b></li>
         ${steps.map((s) => `<li><span>${esc(s.label)}</span><b>${s.n}</b></li>`).join('')}
       </ol>`
-      : `<p class="note">目前<b>一條條件都沒下</b>，所以這裡是這一天全部的 ${rows.length} 檔。
+      : `<p class="note funnel-empty">目前<b>一條條件都沒下</b>，所以這裡是這一天全部的 ${rows.length} 檔。
         八組條件各自預設「不限」，選幾組就是取它們的<b>交集</b>。</p>`}
       <details class="explain" data-fold="radar-tip" data-fold-first="0">
         <summary>漏斗與條件怎麼讀</summary>

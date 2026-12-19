@@ -210,8 +210,8 @@ function flashView() {
     <details class="explain" data-fold="rev-month"><summary>欄位與標籤怎麼讀</summary>
       <p class="note">右邊大字是年增率；下面是${B.known ? '公布後' : `申報期限 ${md(B.deadline)} 起`}到 ${md(B.end)} 收盤的股價漲跌（還原除權息）${state.month ? '——過去的月份算到下一次營收申報期限為止，數字固定不再變' : ''}。
       「低基期」是去年同月營收不到它前 12 個月平均的 ${Math.round((R.lowBase || 0.3) * 100)}%、或不到 1,000 萬，依年增排時放在最後。
-      「12 個月新高」比前 ${R.hiPrev} 個月都高；「2019 起新高」比 ${esc(R.since)} 以來每個月都高（前面至少 ${R.allMin} 個月）。
-      ${B.known < B.count ? `${B.count - B.known} 家在本站開始記公布日之前就已公布，從申報期限（${md(B.deadline)}）算起。` : ''}</p></details>
+      「12 個月新高」比前 ${R.hiPrev} 個月都高；「2019 起新高」比 ${esc(R.since)} 以來每個月都高（前面至少 ${R.allMin} 個月）。</p></details>
+    ${B.known < B.count ? `<p class="note">${B.count - B.known} 家在本站開始記公布日之前就已公布，股價漲跌從申報期限（${md(B.deadline)}）算起。</p>` : ''}
     ${more(rows, (r) => revRow(r, B), '沒有符合的公司。')}
   </section>
   ${lumpy.length ? `<section class="card">

@@ -467,6 +467,9 @@ function listCard(d, list) {
     state.phase ? `<button class="cyc-chip" data-phase="${state.phase}">${PHASE[state.phase].label} ✕</button>` : '',
     state.ind ? `<button class="cyc-chip" data-ind="${esc(state.ind)}">${esc(state.ind)} ✕</button>` : '',
   ].join('');
+  // 「宜 X 月」驗不過（延續不到下一年）的那段是當期資料的警示，不收進說明卡
+  const w = d.bestWalk;
+  const bmOk = !w || !w.n || (w.t >= 2 && w.hit > 50);
   return `<section class="card" id="list">
     <h2>循環股 <small>${rows.length} 檔，點一列展開</small></h2>
     ${drawer('cycle-list', '篩選與排序',
@@ -478,15 +481,16 @@ function listCard(d, list) {
       ${pills('sort', SORTS, state.sort)}
       ${pills('bm', BMS, state.bm)}
     </div>`)}
-    ${chips ? `<div class="controls cyc-controls"><div class="pills">${chips}</div></div>` : ''}
+    ${chips ? `<div class="controls cyc-controls cyc-chips"><div class="pills">${chips}</div></div>` : ''}
     ${shown.length ? shown.map((s) => stockRow(s, d)).join('') : '<p class="hint">這個條件下沒有股票。</p>'}
     ${rows.length > shown.length ? `<button class="cyc-morebtn" data-more="list">再列 ${Math.min(PAGE, rows.length - shown.length)} 檔（還有 ${rows.length - shown.length}）</button>` : ''}
     <details class="explain" data-fold="cycle-list">
-      <summary>欄位與「宜 X 月」怎麼讀</summary>
+      <summary>欄位${bmOk ? '與「宜 X 月」' : ''}怎麼讀</summary>
       <p class="note">右邊的數字是近 3 個月營收年增，下面一行是近 12 個月營收距它自己的高峰；迷你線是近 12 個月營收的走勢。
       「嚴格」要前後兩半各自 beta ≥ ${d.rules.beta}、相關 ≥ ${d.rules.corr}，而且近 12 個月營收曾經回落 ${Math.abs(d.rules.drawdown)}% 以上。</p>
-      ${bmNote(d)}
+      ${bmOk ? bmNote(d) : ''}
     </details>
+    ${bmOk ? '' : bmNote(d)}
   </section>`;
 }
 
