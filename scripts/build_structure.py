@@ -11,12 +11,18 @@
 每日檔刻意只放數字，股名與產業一律去 codes.json 查——那些字串每天存一次，
 一年就是好幾 MB 的重複內容。
 
+舊日子不重寫：最近 FREEZE_RECENT 個交易日照常重寫，更早而且檔案已經在的不動。
+樞紐與被突破的前高會往前帶，視窗起點一移（prune_data.py 每天刪最舊的一天），起點附近
+那幾個月的結構就跟著變，一天重寫一百多個舊檔。要整段重寫（改了演算法）就加 --rebuild-all。
+
 用法：
     python scripts/build_structure.py
+    python scripts/build_structure.py --rebuild-all
 """
 
 from __future__ import annotations
 
+import argparse
 import sys
 from collections import Counter
 from datetime import datetime
@@ -29,6 +35,9 @@ INDEX_PATH = STRUCTURE_DIR / "index.json"
 CODES_PATH = STRUCTURE_DIR / "codes.json"
 
 MARKETS = ("twse", "tpex")
+
+# 最近幾個交易日的每日檔每次都重寫；更早而且已經在的不再動
+FREEZE_RECENT = 5
 
 
 def day_path(date_iso: str):
@@ -69,6 +78,9 @@ def pct(close, prev):
 
 
 def main() -> int:
+    ap = argparse.ArgumentParser(description="重建電子股價格結構")
+    ap.add_argument("--rebuild-all", action="store_true", help="每日檔全部重寫")
+    args = ap.parse_args()
     industries, names = structure.load_industry()
     wanted = structure.electronic_codes(industries)
     if not wanted:
@@ -117,7 +129,9 @@ def main() -> int:
         payload = {"date": date_iso, "n": len(rows),
                    "s": {code: rows[code] for code in sorted(rows)}}
         written += 1
-        if twse.write_if_changed(day_path(date_iso), payload):
+        frozen = (not args.rebuild_all and len(dates) > FREEZE_RECENT
+                  and date_iso < dates[-FREEZE_RECENT] and day_path(date_iso).exists())
+        if not frozen and twse.write_if_changed(day_path(date_iso), payload):
             rewritten += 1
 
     # 回補把某一天洗掉時留下的舊檔要清掉，不然前端會讀到對不上的日期
