@@ -322,6 +322,134 @@ select, input, button {
   border-bottom-color: var(--accent);
 }
 
+/*
+ * 選股群組的三小段（價量／籌碼／事件）。窄螢幕：第一排是三顆段落鈕，第二排只露出
+ * 展開的那一段；電腦側欄改成小標題隔開、全部攤開（見桌面版那一層）。
+ * 段落鈕刻意不用底線：它不換頁，只換第二排露哪幾項，跟底下真正換頁的那一排要分得出來。
+ */
+.subtabs[data-sec] { flex-wrap: wrap; }
+
+.subtabs__secs {
+  display: flex;
+  flex: 0 0 100%;
+  gap: 4px;
+  padding: 6px 0 2px;
+}
+
+.subtabs__sec {
+  min-height: 0;
+  padding: 3px 12px;
+  font-size: 12px;
+  color: var(--muted);
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.subtabs__sec.is-open {
+  color: var(--text);
+  font-weight: 700;
+  background: var(--bg);
+  border-color: var(--muted);
+}
+
+/* 所在的那一頁屬於這一段：收起來的時候也留個記號，才知道自己在哪 */
+.subtabs__sec.has-here::after { content: ' •'; color: var(--accent); }
+
+.subtabs__head { display: none; }
+.subtabs a.is-off { display: none; }
+
+/* 放不下、還沒捲到底：右緣淡出，提示還有（nav.js 依捲動位置掛 has-more） */
+.subtabs.has-more {
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent);
+  mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent);
+}
+
+/* ---------- 全站個股搜尋（nav.js 注入） ----------
+ *
+ * 窄螢幕平常收著，頁首那顆放大鏡點了才從頂端蓋下來一條；電腦版常駐在側欄最上面。 */
+.nav-search {
+  display: none;
+  position: relative;
+}
+
+.nav-search.is-open {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 30;
+  padding: calc(env(safe-area-inset-top) + 8px) 12px 8px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+  box-shadow: 0 4px 16px rgb(0 0 0 / .15);
+}
+
+.nav-search__input {
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+}
+
+.nav-search__key { display: none; }
+
+.nav-search__close {
+  flex: 0 0 auto;
+  min-height: 40px;
+  padding: 0 12px;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.nav-search__list {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  z-index: 31;
+  margin: 0;
+  padding: 4px 0;
+  list-style: none;
+  max-height: 60vh;
+  overflow-y: auto;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 0 0 10px 10px;
+  box-shadow: 0 8px 20px rgb(0 0 0 / .18);
+}
+
+.nav-search__list li {
+  padding: 10px 14px;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.nav-search__list li b {
+  display: inline-block;
+  min-width: 4.5em;
+  font-variant-numeric: tabular-nums;
+}
+
+.nav-search__list li.is-pick { background: var(--bg); color: var(--accent); }
+.nav-search__list .nav-search__note { color: var(--muted); cursor: default; }
+
+.nav-search-btn {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  min-height: 0;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  color: var(--muted);
+  border-radius: 50%;
+  cursor: pointer;
+}
+
 /* ---------- 內容 ---------- */
 .view {
   max-width: 720px;
@@ -378,6 +506,61 @@ select, input, button {
   color: #fff;
   font-weight: 600;
 }
+
+/* ---------- 頁內切換（被併在一起的幾頁，app.js 的 familyBar） ----------
+ *
+ * 這一排是換頁，所以長得跟篩選的藥丸不一樣：一整條相連的分段鈕，選中的那段實心。
+ * 手機上放不下就整條橫捲（右緣淡出），不折行——折成兩行就看不出是同一組。 */
+.family {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin-bottom: 12px;
+}
+
+.family__seg {
+  display: flex;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+}
+
+.family__seg::-webkit-scrollbar { display: none; }
+
+.family__item {
+  flex: 0 0 auto;
+  padding: 8px 14px;
+  font-size: 13px;
+  white-space: nowrap;
+  color: var(--muted);
+  border-right: 1px solid var(--line);
+}
+
+.family__item:last-child { border-right: none; }
+
+.family__item.is-on {
+  color: var(--text);
+  font-weight: 700;
+  background: var(--bg);
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+
+.family__more { font-size: 13px; }
+.family__note { font-size: 12px; color: var(--muted); }
+
+.family__presets {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.family__presets > b { flex: 0 0 auto; font-size: 12px; color: var(--muted); }
+.note.family__tip { margin: 0 0 12px; padding: 0 2px; border-top: none; }   /* .note 寫在後面，要多一個 class 才蓋得過 */
 
 /* 匯出與分享那一列。linky 的樣式已經有了，這裡只負責把它們擺成一排並留一個
    回話的位置（「已下載 200 列」「已複製」）—— 按了沒反應是這種按鈕最常見的抱怨。 */
@@ -1895,6 +2078,9 @@ table.pair.cross td.hit.open::after { opacity: .9; border-bottom-style: solid; }
      那比 bar 本身還顯眼。 */
   .tabs { transition: transform .2s ease; }
   .tabs.is-away { transform: translateY(100%); }
+
+  /* 每組 ≤6 項在 390 寬要一排放得下：左右各省 4px，「國際」六項剛好不用捲 */
+  .subtabs a { padding: 9px 8px; }
 }
 
 @media (max-width: 767px) and (prefers-reduced-motion: reduce) {
@@ -1927,9 +2113,9 @@ table.pair.cross td.hit.open::after { opacity: .9; border-bottom-style: solid; }
     height: 100%;
     overflow: hidden;
     display: grid;
-    /* 側欄｜內容。列是：頂列／群組／分頁（吃掉剩下的高度、自己捲）／頁尾 */
+    /* 側欄｜內容。列是：頂列／搜尋／群組／分頁（吃掉剩下的高度、自己捲）／頁尾 */
     grid-template-columns: 216px minmax(0, 1fr);
-    grid-template-rows: auto auto minmax(0, 1fr) auto;
+    grid-template-rows: auto auto auto minmax(0, 1fr) auto;
   }
 
   /* ---- 頂列：橫跨整個寬度 ---- */
@@ -1940,10 +2126,51 @@ table.pair.cross td.hit.open::after { opacity: .9; border-bottom-style: solid; }
     padding: 12px 20px 10px;
   }
 
+  /* ---- 側欄最上面：個股搜尋。常駐，不用先點放大鏡 ---- */
+  .nav-search,
+  .nav-search.is-open {
+    grid-column: 1;
+    grid-row: 2;
+    display: block;
+    position: relative;
+    z-index: 20;                /* 群組列是 grid 項目、帶 z-index 9，下拉清單要蓋過它 */
+    padding: 10px 12px 4px;
+    background: transparent;
+    border-bottom: none;
+    border-right: 1px solid var(--line);
+    box-shadow: none;
+  }
+
+  .nav-search__input { padding-right: 30px; min-height: 36px; font-size: 14px; }
+  .nav-search__close, .nav-search-btn { display: none; }
+
+  /* 「/」可以聚焦的提示，打字之後就不需要了 */
+  .nav-search__key {
+    display: block;
+    position: absolute;
+    top: 18px;
+    right: 20px;
+    padding: 0 5px;
+    font-size: 11px;
+    line-height: 18px;
+    color: var(--muted);
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    pointer-events: none;
+  }
+
+  .nav-search:focus-within .nav-search__key { display: none; }
+
+  .nav-search__list {
+    left: 12px;
+    right: -120px;              /* 名稱長的時候可以伸出側欄，不必折行 */
+    border-radius: 10px;
+  }
+
   /* ---- 側欄上段：六個群組 ---- */
   .tabs {
     grid-column: 1;
-    grid-row: 2;
+    grid-row: 3;
     position: static;
     flex-direction: column;
     overflow: visible;
@@ -1970,7 +2197,7 @@ table.pair.cross td.hit.open::after { opacity: .9; border-bottom-style: solid; }
   /* ---- 側欄下段：當前群組的分頁 ---- */
   .subtabs {
     grid-column: 1;
-    grid-row: 3;
+    grid-row: 4;
     flex-direction: column;
     /* 手機版那個「靠 padding 把內容對齊 720px」的算式在側欄裡沒有意義，整條清掉 */
     padding: 8px 0;
@@ -1993,11 +2220,26 @@ table.pair.cross td.hit.open::after { opacity: .9; border-bottom-style: solid; }
 
   .subtabs a.active { border-left-color: var(--accent); }
 
+  /* 選股的三小段：側欄全部攤開、用小標題隔開，段落鈕與手機的收合都不用 */
+  .subtabs[data-sec] { flex-wrap: nowrap; }
+  .subtabs__secs { display: none; }
+  .subtabs a.is-off { display: block; }
+  .subtabs__head {
+    display: block;
+    padding: 10px 16px 3px 19px;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 1px;
+    color: var(--muted);
+  }
+  .subtabs__head:first-of-type { padding-top: 2px; }
+  .subtabs.has-more { -webkit-mask-image: none; mask-image: none; }
+
   /* ---- 側欄底：免責聲明 ----
      手機版它在兩百列之後，等於沒人看得到；側欄有一塊天生空著的底部，放這裡反而常駐。 */
   .foot {
     grid-column: 1;
-    grid-row: 4;
+    grid-row: 5;
     max-width: none;
     margin: 0;
     padding: 12px 16px 16px;
@@ -2198,7 +2440,10 @@ table.pair.cross td.hit.open::after { opacity: .9; border-bottom-style: solid; }
 @media (min-width: 1024px) and (hover: hover) {
   a.row:hover { background: var(--bg); }
   .tabs a:hover,
-  .subtabs a:hover { color: var(--text); }
+  .subtabs a:hover,
+  .family__item:hover,
+  .subtabs__sec:hover { color: var(--text); }
+  .nav-search__list li[data-code]:hover { background: var(--bg); }
   .pill:hover { border-color: var(--accent); }
   .linky:hover { text-decoration: underline; }
 }

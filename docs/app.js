@@ -8500,6 +8500,92 @@ async function renderCompare(view, params) {
 }
 
 // --------------------------------------------------------------------------
+// 頁內切換：被併在一起的幾頁，頂上一排「家族」切換
+//
+// 導覽從 38 項收成 28 項，收掉的那幾頁（異動、站穩、週月、對照、法人、連買、流向、
+// 爆量／均線／MACD／RSI）**路由一個都沒刪**——書籤、分享連結、別頁連過來的網址照舊
+// 打得開，只是不在導覽上，改由這一排切過去。每一顆就是原本的路由，切換時網址照樣
+// 變成 #/moves，所以「回上一頁」與書籤都不受影響。
+//
+// 這一排是**換頁**，不是篩選，所以長相刻意跟篩選的藥丸不同：一整條相連的分段鈕，
+// 而且用 <a> 不用 .pill——全站的 .pill 點了會被委派去改 state 再 render()，
+// 跟 hashchange 疊在一起就是同一頁畫兩次。
+//
+// 由 render() 在每一頁畫完之後補到最上面（familyBar），不用改各頁的 render 函式：
+// 那些函式有好幾條提早 return 的路（資料不足、沒有資料），每一條都得記得加。
+// --------------------------------------------------------------------------
+const FAMILIES = [
+  { label: '成交值排行', items: [
+    { v: 'rank', label: '今日榜' }, { v: 'moves', label: '異動', also: ['compare'] },
+    { v: 'streak', label: '站穩' }, { v: 'period', label: '週／月' }] },
+  { label: '法人買賣超', items: [
+    { v: 'instirank', label: '排行' }, { v: 'insti', label: '土洋同買／對作' },
+    { v: 'instirun', label: '連買連賣' }] },
+  { label: '族群資金', items: [
+    { v: 'sector', label: '表格' }, { v: 'flow', label: '地圖' }] },
+  { label: '技術選股', items: [
+    { v: 'combo', label: '組合條件' }, { v: 'burst', label: '爆量' }, { v: 'ma', label: '均線' },
+    { v: 'macd', label: 'MACD' }, { v: 'rsi', label: 'RSI' }] },
+];
+
+/*
+ * 技術選股的「常用」捷徑：一鍵把條件換成單一指標頁最常看的那一種，其他排清回「不限」
+ * （近 N 日那一排是參數，保留使用者自己選的）。值都取自 COMBO_CONDS 的選項。
+ */
+const COMBO_PRESETS = [
+  { key: 'burst', label: '爆量', picks: { vh: '20', bar: 'red' } },
+  { key: 'ma', label: '站上 20 日線', picks: { ma: 'u20' } },
+  { key: 'macd', label: 'MACD 黃金交叉', picks: { macd: 'up' } },
+  { key: 'rsi', label: 'RSI 上穿 50', picks: { rsi: '50up' } },
+  { key: 'none', label: '清空條件', picks: {} },
+];
+
+/** 套用捷徑之後的完整條件（除了天數，其他排全部重設） */
+function comboPresetPicks(preset) {
+  const picks = { days: state.combo.days };
+  for (const cond of COMBO_CONDS) if (cond.key !== 'days') picks[cond.key] = preset.picks[cond.key] || '';
+  return picks;
+}
+
+const comboPresetOn = (preset) => COMBO_CONDS.every((c) => c.key === 'days'
+  || (state.combo[c.key] || '') === (preset.picks[c.key] || ''));
+
+function familyBarHTML(view) {
+  const fam = FAMILIES.find((f) => f.items.some((t) => t.v === view || (t.also || []).includes(view)));
+  if (!fam) return '';
+  const seg = fam.items.map((t) => {
+    const on = t.v === view || (t.also || []).includes(view);
+    return `<a class="family__item${on ? ' is-on' : ''}" href="#/${t.v}"${on ? ' aria-current="page"' : ''}>${esc(t.label)}</a>`;
+  }).join('');
+
+  let extra = '';
+  // 對照（任選兩天）是異動的延伸：異動固定比 1／5／20 日前，想比別的日子就到這裡
+  if (view === 'moves') {
+    extra = '<a class="linky family__more" href="#/compare">自訂對比日 →</a>';
+  } else if (view === 'compare') {
+    extra = '<span class="family__note">自訂對比日：任選兩個交易日比進出榜</span>';
+  }
+
+  let presets = '';
+  if (view === 'combo') {
+    presets = `<div class="family__presets"><b>常用</b><div class="pills">${COMBO_PRESETS
+      .map((p) => `<button class="pill ${p.key !== 'none' && comboPresetOn(p) ? 'active' : ''}"
+        data-combopreset="${p.key}">${esc(p.label)}</button>`).join('')}</div></div>
+      <p class="note family__tip">明天臨界價與 RSI 回測只在單一指標頁：點上面那排的爆量、均線、MACD、RSI。</p>`;
+  }
+
+  return `<nav class="family" aria-label="${esc(fam.label)}">
+    <div class="family__seg">${seg}</div>${extra}</nav>${presets}`;
+}
+
+/** 補到這一頁最上面；同一頁重畫時已經有了就換掉，不疊兩排 */
+function familyBar(view, routeView) {
+  const html = familyBarHTML(routeView);
+  view.querySelectorAll(':scope > .family, :scope > .family__presets, :scope > .family__tip').forEach((el) => el.remove());
+  if (html) view.insertAdjacentHTML('afterbegin', html);
+}
+
+// --------------------------------------------------------------------------
 // 外框：日期選單、分頁、路由
 // --------------------------------------------------------------------------
 /*
@@ -8732,6 +8818,7 @@ async function render() {
     else if (route.view === 'compare') await renderCompare(view, route.params);
     else if (route.view === 'grid') await renderWatchGrid(view);
     else await renderRank(view);
+    familyBar(view, route.view);
     paintChrome();
   } catch (err) {
     view.innerHTML = failBox(`載入失敗：${err.message}`,
@@ -8817,6 +8904,17 @@ function bindGlobalControls() {
     if (pill.dataset.rsiside) state.rsiSide = pill.dataset.rsiside;
     if (pill.dataset.rsiwhen) state.rsiWhen = pill.dataset.rsiwhen;
     if (pill.dataset.rsistack) state.rsiStack = pill.dataset.rsistack;
+    if (pill.dataset.combopreset) {
+      const preset = COMBO_PRESETS.find((p) => p.key === pill.dataset.combopreset);
+      if (preset) {
+        state.combo = comboPresetPicks(preset);
+        try {
+          localStorage.setItem(COMBO_KEY, JSON.stringify(state.combo));
+        } catch (err) {
+          /* 記不住就算了，這次照樣套用 */
+        }
+      }
+    }
     if (pill.dataset.combo) {
       const [key, value] = pill.dataset.combo.split(':');
       state.combo = { ...state.combo, [key]: value };
