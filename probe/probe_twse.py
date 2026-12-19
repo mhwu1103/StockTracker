@@ -11,8 +11,18 @@ for beta in (False, True):
     OCRS.append(o)
 
 
+SAVED = []
+
+
 def solve(img: bytes) -> str:
     """兩個模型都試，回傳第一個剛好 5 碼的（大寫）；都不是就回空字串"""
+    if len(SAVED) < 12:                      # 前幾張存起來，runner 上看得到長什麼樣子
+        import os
+        os.makedirs("caps", exist_ok=True)
+        guess = [o.classification(img) for o in OCRS]
+        name = f"caps/{len(SAVED):02d}_{'_'.join(guess)}.png"
+        open(name, "wb").write(img)
+        SAVED.append(name)
     for o in OCRS:
         c = o.classification(img).upper()
         if len(c) == 5:

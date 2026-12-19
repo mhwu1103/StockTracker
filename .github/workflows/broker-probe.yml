@@ -20,13 +20,19 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install requests ddddocr
+      # 鎖成跟本機（驗證碼 5／5 過）一樣的版本：第一次沒鎖，onnxruntime 1.32、Pillow 13，0／20
+      - run: pip install requests ddddocr==1.6.1 onnxruntime==1.23.2 pillow==12.3.0 numpy==2.2.6
       # 20 檔、每檔間隔 1.5 秒：看驗證碼過不過、會不會被 403 擋、一檔多久
       - name: 證交所 bsr
         run: |
           python probe/probe_twse.py 2330 2317 2454 2603 2881 2882 2891 2303 2308 2382 \
             3231 2357 6669 3711 2412 1301 2002 2886 2609 3008 | tee twse.json
           echo '### 證交所' >> "$GITHUB_STEP_SUMMARY"; cat twse.json | cut -c1-600 >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: twse-captchas
+          path: caps/
 
   tpex:
     runs-on: ubuntu-latest
