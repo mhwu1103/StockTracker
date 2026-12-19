@@ -168,17 +168,37 @@ function futLine(f) {
 /** 多空開關：一行摘要；完整的說明與外資台指期收在底下（三套要擠進一屏） */
 function regimeCard(R, hold) {
   if (!R) return '';
-  return `<section class="card stg-regime">
+  return `<section class="card stg-regime ${R.bull ? 'is-bull' : 'is-bear'}">
     <details class="stg-more">
-      <summary><span class="today-tag ${R.bull ? 'is-ok' : 'is-warn'}">${R.bull ? '多頭' : '空頭'}</span>
-        0050 距 ${R.ma} 日線 ${pct(R.gap, 1)}（${md(R.since)} 起${R.bull ? '站上' : '跌破'}）：
-        ${R.bull ? '前兩套照常買進' : '前兩套不買新股、閒錢放現金'}；處置期間不看多空</summary>
+      <summary><b class="stg-regime__big">${R.bull ? '多頭' : '空頭'}</b>
+        <span class="stg-regime__num">0050 距 ${R.ma} 日線 ${pct(R.gap, 1)} · ${md(R.since)} 起${R.bull ? '站上' : '跌破'}</span>
+        <span class="stg-regime__say">${R.bull ? '前兩套照常買進' : '前兩套不買新股、閒錢放現金'}；處置期間不看多空</span></summary>
     <p class="rule-level rule-level--${R.bull ? 'ok' : 'warn'}">
       <b>${R.bull ? '多頭：照常買進' : '空頭：明天不買新股，閒錢放現金'}</b>
       <span>0050 收盤 ${fmt(R.close)}，距 ${R.ma} 日線 ${pct(R.gap, 1)}。${esc(R.since)} 起${R.bull ? '站在線上' : '跌破'}。
         ${R.bull ? `跌破 ${R.ma} 日線就停止買新股、閒錢轉現金。` : `手上的股票照原規則抱滿 ${hold} 天；站回 ${R.ma} 日線才恢復買進。`}
         這個開關管動能＋營收創高、好財報＋開高兩套；處置期間不看多空。</span>
     </p>${futLine(R.fut)}</details></section>`;
+}
+
+/** 卡片上的小淨值圖：策略（琥珀）與 0050（灰）同一個刻度，不互動，要細看去「績效」 */
+function miniEquity(c) {
+  if (!c || !c.dates || c.dates.length < 2) return '';
+  const vals = [...c.eq, ...c.bench].filter((v) => v !== null && v !== undefined);
+  const lo = Math.min(...vals);
+  const hi = Math.max(...vals);
+  const W = 300;
+  const H = 80;
+  const line = (arr) => arr.map((v, i) => (v === null || v === undefined ? null
+    : `${((i / (arr.length - 1)) * W).toFixed(1)},${(3 + (1 - (v - lo) / (hi - lo || 1)) * (H - 6)).toFixed(1)}`))
+    .filter(Boolean).join(' ');
+  const y1 = (3 + (1 - (1 - lo) / (hi - lo || 1)) * (H - 6)).toFixed(1);
+  return `<svg class="stg-spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img"
+      aria-label="實盤淨值：策略 ${pct((c.eq[c.eq.length - 1] - 1) * 100, 1)}，0050 ${pct((c.bench[c.bench.length - 1] - 1) * 100, 1)}">
+    <line x1="0" x2="${W}" y1="${y1}" y2="${y1}" class="stg-spark__zero"/>
+    <polyline points="${line(c.bench)}" class="stg-spark__bench"/>
+    <polyline points="${line(c.eq)}" class="stg-spark__eq"/></svg>
+    <p class="stg-spark__key"><span class="is-eq">━ 策略</span><span>━ 0050</span><span>${md(c.dates[0])} 起 ${c.dates.length} 個交易日</span></p>`;
 }
 
 /** 一套策略的訊號明細與實盤持股（原本「今天」分頁的內容），收在那一套卡片底下的 <details> 裡 */
@@ -342,16 +362,21 @@ function stratCard(key, label, d, next) {
     : held.length
       ? held.slice(0, HOLD_SHOWN).map((h) => `${nameLink(h)} <em class="${dir(h.r)}">${pct(h.r, 1)}</em>`).join('、')
         + (held.length > HOLD_SHOWN ? `<small class="today-sub">…等 ${held.length} 檔，全部在明細</small>` : '')
-      : '<span class="today-sub">沒有持股，資金都在 0050</span>';
+      : `<span class="today-sub">沒有持股，${stopped ? '空頭期間放現金' : '資金都在 0050'}</span>`;
 
   const free = d.free ?? Math.max(0, u.slots - held.length);
-  // 實盤報酬（改版前在頁首），三套各自起算，0050 也各自從那一天比
-  const live = L.started && L.stats
-    ? ` · 實盤 <em class="${dir(L.stats.ret)}">${pct(L.stats.ret, 1)}</em>（0050 ${pct(L.stats.bret, 1)}）` : '';
+  const S = L.started && L.stats ? L.stats : null;
   const open = state.open.has(key);
   return `<section class="card stg-card" id="stg-${key}">
-    <h2>${esc(label)} ${status}<small>持股 ${held.length} · 空位 ${free}/${u.slots}${live}</small>
+    <h2>${esc(label)} ${status}
       <span class="stg-links"><button type="button" class="stg-go" data-go="${key}:perf">績效</button><button type="button" class="stg-go" data-go="${key}:rules">規則</button></span></h2>
+    ${S ? `<div class="stg-hero"><b class="num ${dir(S.ret)}">${pct(S.ret, 1)}</b><span>實盤 · 0050 同期 <em class="num ${dir(S.bret)}">${pct(S.bret, 1)}</em></span></div>
+      ${miniEquity(L.curve)}
+      <div class="stg-stats">
+        <div><span>持股</span><b class="num">${held.length} / ${u.slots}</b></div>
+        <div><span>最大回落</span><b class="num">${pct(S.mdd, 1)}</b></div>
+        <div><span>勝率</span><b class="num">${S.n ? `${fmt(S.win, 0)}%` : '—'}<small> · ${S.n} 筆</small></b></div>
+      </div>` : `<p class="stg-hero__wait">實盤從 ${esc(L.from)} 開盤開始 · 持股 ${held.length} · 空位 ${free}/${u.slots}</p>`}
     <div class="today-act">
       <p><span class="today-k">明天買</span>${buy}</p>
       <p><span class="today-k">明天賣</span>${sells.length ? sells.join('、') : '<span class="today-sub">沒有</span>'}</p>
@@ -373,7 +398,7 @@ function todayAll(next) {
   }).join('');
   // 試算的資金欄放在三張卡後面：手機第一屏要看得到三套（試算的結果照樣寫在各卡的「明天買」）
   return `${regimeCard(data.regime, data.rule.hold)}
-    ${cards}
+    <div class="stg-cards">${cards}</div>
     ${capCard()}`;
 }
 

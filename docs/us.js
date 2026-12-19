@@ -243,27 +243,48 @@ const groupTwRow = (t) => `<a class="row" href="index.html#/stock/${esc(t.code)}
       <span class="price">今天</span></div>
   </a>`;
 
-function groupRow(g) {
-  const summary = `<div class="rank"><span class="no sm ${trend(g.corr)}">${corrText(g.corr)}</span>
-        <span class="delta">中位</span></div>
-      <div class="ident"><span class="name">${esc(g.name)}</span>
-        <span class="code">${g.us.length} 檔美股 · ${g.tw.length} 檔台股
-          · ${g.pairs} 組配對</span></div>
-      <div class="figures"><span class="value ${trend(g.usChg)}">${signedPct(g.usChg)}</span>
-        <span class="price">台股今天 ${tint(g.twChg, signedPct(g.twChg))}</span></div>`;
+/**
+ * 族群一列：連動（相關性中位數）的長條、昨夜美股與今天台股的漲跌中位數，
+ * 以及把兩個漲跌畫在同一條尺上的啞鈴（空心圈＝美股昨夜、實心點＝台股今天）。
+ * 尺的兩端是這一頁漲跌絕對值最大的那一族，至少 ±3%。
+ */
+function groupRow(g, scale) {
+  const x = (v) => 50 + (Math.max(-scale, Math.min(scale, v)) / scale) * 46;
+  const has = (v) => v !== null && v !== undefined;
+  const bell = has(g.usChg) && has(g.twChg)
+    ? `<span class="us-bell" aria-hidden="true">
+        <i class="us-bell__link" style="left:${Math.min(x(g.usChg), x(g.twChg)).toFixed(1)}%;width:${Math.abs(x(g.usChg) - x(g.twChg)).toFixed(1)}%"></i>
+        <i class="us-bell__us" style="left:${x(g.usChg).toFixed(1)}%"></i>
+        <i class="us-bell__tw" style="left:${x(g.twChg).toFixed(1)}%"></i></span>`
+    : '<span class="us-bell"></span>';
+  const w = has(g.corr) ? Math.max(0, Math.min(100, g.corr)) : 0;
+  const summary = `<span class="us-g__name">${esc(g.name)}<small>${g.us.length} 檔美股 · ${g.tw.length} 檔台股 · ${g.pairs} 組配對</small></span>
+      <span class="us-g__corr"><i><b style="width:${w.toFixed(0)}%"></b></i><span class="num ${trend(g.corr)}">${corrText(g.corr)}</span></span>
+      <span class="us-g__us num ${trend(g.usChg)}">${signedPct(g.usChg)}</span>
+      <span class="us-g__tw num ${trend(g.twChg)}">${signedPct(g.twChg)}</span>
+      ${bell}`;
   return `<details class="sector" ${state.openG.has(g.name) ? 'open' : ''}>
-    <summary class="row">${summary}</summary>
+    <summary class="us-g">${summary}</summary>
     <div class="sector__body" data-group="${esc(g.name)}"></div>
   </details>`;
 }
 
 function groupCard(groups) {
-  return `<section class="card">
-    <h2>族群 <small>${groups.length} 族 · 點一列展開它兩邊各有誰</small></h2>
-    ${groups.map(groupRow).join('')}
-    <p class="note">左邊是這一族<b>所有配對的相關性中位數</b>——它回答「這一族到底綁得
-      緊不緊」，跟任何單一檔都無關。右邊上面是<b>昨夜美股</b>這一族的漲跌中位數，
-      下面是<b>今天台股</b>這一族的。兩個數字並排，才看得出因動了、果有沒有跟上。</p>
+  const scale = Math.max(3, ...groups.flatMap((g) => [g.usChg, g.twChg])
+    .filter((v) => v !== null && v !== undefined).map(Math.abs));
+  const sortCls = (k) => (state.sort === k ? ' class="is-sort"' : '');
+  return `<section class="card us-groups">
+    <h2>族群：美股昨夜 → 台股今天 <small>${groups.length} 族 · 漲跌都取中位數 · 點一列展開它兩邊各有誰</small>
+      <span class="us-key"><span class="us-key__us">○ 美股昨夜</span><span class="us-key__tw">● 台股今天</span></span></h2>
+    <div class="us-g us-g--head" aria-hidden="true"><span class="us-g__name">族群</span>
+      <span class="us-g__corr"${sortCls('corr')}>連動${state.sort === 'corr' ? ' ▼' : ''}</span>
+      <span class="us-g__us"${sortCls('chg')}>美股昨夜${state.sort === 'chg' ? ' ▼' : ''}</span>
+      <span class="us-g__tw">台股今天</span>
+      <span class="us-bell us-bell--head"><span>−${num(scale, 0)}%</span><span>0</span><span>+${num(scale, 0)}%</span></span></div>
+    ${groups.map((g) => groupRow(g, scale)).join('')}
+    <p class="note">「連動」是這一族<b>所有配對的相關性中位數</b>——它回答「這一族到底綁得
+      緊不緊」，跟任何單一檔都無關。後面兩欄是<b>昨夜美股</b>與<b>今天台股</b>這一族的漲跌中位數，
+      最右邊把兩個數字畫在同一條尺上：空心圈是美股、實心點是台股，兩個點離得越遠，果越沒有跟著因走。</p>
     <p class="note">都用中位數，不用平均：一族裡常有一兩檔暴衝，平均會被它拉著走。
       台股在好幾檔美股底下會重複出現（穩懋同時對 AAOI 與 CRDO），這裡去重後只留
       相關性最高的那一組，左邊那個小標就是它從哪一檔美股來的。</p>
@@ -782,20 +803,20 @@ function scatterCard(items) {
   </section>`;
 }
 
+/** 大盤層級：一格一個指標，昨夜漲跌與它跟台股加權的相關。殖利率與美元指數方向常跟電子股相反，標「反向讀」。 */
+const BENCH_INVERSE = new Set(['^TNX', 'DX-Y.NYB']);
 function benchCard(data) {
   const idx = data.spans.indexOf(state.span);
-  const rows = data.bench.map((b) => `<div class="row">
-      <div class="rank"><span class="no sm">${esc(b.t)}</span></div>
-      <div class="ident"><span class="name">${esc(b.n)}</span>
-        <span class="code">${esc(b.why)}</span></div>
-      <div class="figures"><span class="value ${trend(b.chg?.d1)}">${signedPct(b.chg?.d1)}</span>
-        <span class="price">與台股加權 <em class="${trend(b.twr[idx])}">${corrText(b.twr[idx])}</em></span></div>
-    </div>`).join('');
-  return `<section class="card">
-    <h2>大盤層級 <small>不屬於任何一族</small></h2>
-    ${rows}
-    <p class="note">這幾個不配個股，只跟台股加權指數對一次。
-      ^TWII 那一列是台股自己對自己，永遠是 +100%，留著是為了讓其他幾列有個比較的基準。</p>
+  const cells = data.bench.map((b) => {
+    const inv = BENCH_INVERSE.has(b.t);
+    return `<div class="stat us-bench__cell" title="${esc(b.why)}"><b class="${inv ? '' : trend(b.chg?.d1)}">${signedPct(b.chg?.d1)}</b>
+      <span>${esc(b.n)} <small>${esc(b.t)}</small><br>與加權 <em class="${trend(b.twr[idx])}">${corrText(b.twr[idx])}</em>${inv ? ' · 反向讀' : ''}</span></div>`;
+  }).join('');
+  return `<section class="card us-bench">
+    <h2>大盤層級 <small>昨夜收盤 · 不屬於任何一族 · 與台股加權的 ${state.span} 日相關</small></h2>
+    <div class="stat-grid us-bench__grid">${cells}</div>
+    <p class="note">這幾個不配個股，只跟台股加權指數對一次。殖利率與美元指數上漲對成長股通常是逆風，
+      紅色在那兩格不代表好消息，所以不上色。滑鼠移到格子上看每一個為什麼要看。</p>
   </section>`;
 }
 
@@ -950,13 +971,11 @@ function render() {
   if (state.view === 'group') {
     const groups = groupsOf(items);
     $('#view').innerHTML = `
-      ${lede(data, items)}
-      <div class="controls">${pills('view', VIEWS, state.view)}</div>
-      <div class="controls">${pills('span', spanOpts, String(state.span))}</div>
-      <div class="controls">${pills('sort', SORTS, state.sort)}</div>
-      ${scatterCard(items)}
+      <div class="controls us-controls">${pills('view', VIEWS, state.view)}
+        ${pills('span', spanOpts, String(state.span))}${pills('sort', SORTS, state.sort)}</div>
       ${benchCard(data)}
-      ${groupCard(groups)}
+      <div class="us-grid">${groupCard(groups)}${lede(data, items)}</div>
+      ${scatterCard(items)}
       ${methodNote(data)}`;
 
     const byName = new Map(groups.map((g) => [g.name, g]));

@@ -39,7 +39,7 @@ const KEPT = 300;                      // daily/*.json 每天留幾名（twse.py
 // 圖表一律用 TradingView 的 Lightweight Charts：K 線見 drawCandles，其他日期軸的圖見 lwc.js（CDN 網址也在那裡）
 
 // 圖表線色。圖表元件吃不到 CSS 變數，只能寫死；深淺色模式都看得清楚的中間色調。
-const LINE = { rank: '#2f6fed', market: '#2f6fed', top200: '#7b61ff', top10: '#d92d20' };
+const LINE = { rank: '#2f6fed', market: '#2f6fed', top200: '#7b61ff', top10: '#d92d20', top10Alt: '#7FB2FF' };
 
 // K 線：台股習慣紅漲綠跌，與 style.css 的 --up／--down 同一個調子。
 const CANDLE = { up: '#d92d20', down: '#0d9145' };
@@ -2440,6 +2440,8 @@ function joinGaps(closes) {
   return out;
 }
 
+const GRID_MAS = [5, 10, 20, 60];   // 自選卡片最下面那排均線
+
 function miniLine(closes, up) {
   const W = 160;
   const H = 48;
@@ -2471,16 +2473,25 @@ async function renderWatchGrid(view) {
   const today = await loadDaily(state.date);
   const names = new Map(today.stocks.map((s) => [s.code, s]));
   const month = state.date.slice(0, 7);
-  const back = Math.ceil(state.gridSpan / 18) + 1;           // 一個月約 20 個交易日，多抓一個月
+  // 均線要 60 天，期間短的時候也多抓到夠算 60 日線
+  const need = Math.max(state.gridSpan, GRID_MAS[GRID_MAS.length - 1] + 1);
+  const back = Math.ceil(need / 18) + 1;           // 一個月約 20 個交易日，多抓一個月
   const all = await Promise.all(codes.map(async (code) => {
     const rows = (await loadKlineAuto(code, names.get(code)?.m ?? null, monthBack(month, back), month))
       .filter((r) => r.date <= state.date && r.c);
-    return { code, rows: rows.slice(-state.gridSpan) };
+    return { code, full: rows, rows: rows.slice(-state.gridSpan) };
   }));
   const cards = all.filter((x) => x.rows.length >= 2).map((x) => {
     const c = joinGaps(x.rows.map((r) => r.c));
     const chg = (c[c.length - 1] / c[0] - 1) * 100;
-    return { ...x, closes: c, chg, last: c[c.length - 1] };
+    const fc = joinGaps(x.full.map((r) => r.c));
+    const last = fc[fc.length - 1];
+    // 收在各條均線上或下；天數不夠算的那條給 null
+    const mas = GRID_MAS.map((w) => (fc.length >= w ? last >= fc.slice(-w).reduce((n, v) => n + v, 0) / w : null));
+    const d = names.get(x.code);
+    const day = d && d.changePct !== undefined ? d.changePct
+      : x.full.length >= 2 ? (x.full[x.full.length - 1].c / x.full[x.full.length - 2].c - 1) * 100 : null;
+    return { ...x, closes: c, chg, last: x.rows[x.rows.length - 1].c, mas, day, value: d ? d.value : null };
   }).sort((a, b) => b.chg - a.chg);
   const none = all.filter((x) => x.rows.length < 2).map((x) => x.code);
   const label = (code) => names.get(code)?.name || state.names[code] || code;
@@ -2493,19 +2504,34 @@ async function renderWatchGrid(view) {
   };
   const nWatch = state.watch.size;
   const nHeld = heldBy.size;
+  const ups = cards.filter((x) => x.day > 0).length;
+  const downs = cards.filter((x) => x.day < 0).length;
+  const above20 = cards.filter((x) => x.mas[2] === true).length;
+  const med = mid(cards.map((x) => x.chg));
+  const spanLabel = GRID_SPANS.find((g) => g.value === state.gridSpan)?.label || '';
+  const maRow = (x) => GRID_MAS.map((w, i) => (x.mas[i] === null ? ''
+    : `<span class="${x.mas[i] ? 'up' : 'down'}">${w}${x.mas[i] ? '▲' : '▼'}</span>`)).join('');
   view.innerHTML = `
     <div class="controls">${pills('gridspan', GRID_SPANS, state.gridSpan)}</div>
+    <div class="stat-grid stat-grid--4 card">
+      <div class="stat"><b>${cards.length}</b><span>檔（自選 ${nWatch}、持股 ${nHeld}）</span></div>
+      <div class="stat"><b>${pair(ups, downs)}</b><span>今天上漲 / 下跌</span></div>
+      <div class="stat"><b class="accent">${above20} / ${cards.length}</b><span>收在 20 日線上</span></div>
+      <div class="stat"><b class="${trend(med)}">${med === null ? '—' : `${med > 0 ? '+' : ''}${num(med, 1)}%`}</b><span>${esc(spanLabel)}漲跌中位數</span></div>
+    </div>
+    <div class="wgrid">${cards.map((x) => `<a class="wgrid__card${heldBy.has(x.code) ? ' is-held' : ''}" href="#/stock/${esc(x.code)}">
+        <span class="wgrid__head"><small class="num">${esc(x.code)}</small><b>${esc(label(x.code))}</b>${state.watch.has(x.code) ? '<i class="wgrid__star">★</i>' : ''}</span>
+        ${tag(x.code)}
+        <span class="wgrid__px"><b class="num">${num(x.last, 2)}</b>${x.day === null ? '' : `<em class="num ${trend(x.day)}">${x.day > 0 ? '+' : ''}${num(x.day, 2)}%</em>`}</span>
+        ${miniLine(x.closes, x.chg >= 0)}
+        <span class="wgrid__foot num"><span>${esc(spanLabel.replace('近 ', ''))} <b class="${trend(x.chg)}">${x.chg > 0 ? '+' : ''}${num(x.chg, 1)}%</b></span>${
+          x.value ? `<span>${okuText(x.value)}</span>` : ''}</span>
+        <span class="wgrid__ma num">${maRow(x)}</span>
+      </a>`).join('')}</div>
     <section class="card">
-      <h2>自選與持股走勢 <small>${cards.length} 檔（自選 ${nWatch}、持股 ${nHeld}）· 依期間漲跌排 · 到 ${state.date}</small></h2>
-      <div class="wgrid">${cards.map((x) => `<a class="wgrid__card${heldBy.has(x.code) ? ' is-held' : ''}" href="#/stock/${esc(x.code)}">
-          <span class="wgrid__head"><b>${esc(label(x.code))}</b><small>${esc(x.code)}</small></span>
-          ${tag(x.code)}
-          ${miniLine(x.closes, x.chg >= 0)}
-          <span class="wgrid__foot"><span>${num(x.last, 2)}</span><b class="${trend(x.chg)}">${x.chg > 0 ? '+' : ''}${num(x.chg, 1)}%</b></span>
-        </a>`).join('')}</div>
-      <p class="note">漲跌是期間第一天收盤到 ${state.date} 收盤。單日跳空超過漲跌停的（分割、減資）接起來算，除息沒有還原。
-        虛線是期間第一天的收盤。</p>
-      <p class="note">左邊有一條藍線、標著「持股」的是<a class="linky" href="rule.html">趨勢紀律</a>頁「我的持股」裡的股票，
+      <p class="note">卡片依期間漲跌排，點了進個股頁。期間漲跌是第一天收盤到 ${state.date} 收盤，單日跳空超過漲跌停的（分割、減資）接起來算，除息沒有還原；
+        小圖裡的虛線是期間第一天的收盤。最下面那排是 ${GRID_MAS.join('／')} 日線：▲ 收在線上、▼ 收在線下（用 K 線檔的收盤現算）。</p>
+      <p class="note">左邊有一條琥珀色線、標著「持股」的是<a class="linky" href="rule.html">趨勢紀律</a>頁「我的持股」裡的股票，
         出場線的判定在趨勢紀律頁與各檔的個股頁。自選與持股是兩份清單，這裡只是一起顯示——在這裡看不會搬動或刪掉任何一份。</p>
       ${none.length ? `<p class="note">沒有 K 線資料：${none.map(esc).join('、')}</p>` : ''}
     </section>`;
@@ -4634,45 +4660,60 @@ function groupFlows(groups, baseGroups, pool, total, baseTotal) {
   });
 }
 
-/** 資金流向橫條：從中線往右是流入、往左是流出，長度對比當日最大流量。 */
-function flowBar(flow, maxFlow) {
-  if (flow === null || !maxFlow) return '<div class="flow-bar"></div>';
-  const width = Math.min(50, (Math.abs(flow) / maxFlow) * 50);
-  const side = flow >= 0 ? 'left:50%' : 'right:50%';
-  return `<div class="flow-bar"><i class="${trend(flow)}" style="${side};width:${width.toFixed(1)}%"></i></div>`;
-}
-
-function sectorRow(g, maxFlow) {
-  const flowText = g.flow === null
-    ? '<span class="value flat">NEW</span>'
-    : `<span class="value ${trend(g.flow)}">${g.flow > 0 ? '+' : ''}${okuText(g.flow)}</span>`;
-  const shiftText = g.shift === null
-    ? ''
-    : ` · <em class="${trend(g.shift)}">${g.shift > 0 ? '+' : ''}${g.shift.toFixed(2)}pp</em>`;
-  const countText = g.countDelta ? `${g.countDelta > 0 ? '+' : ''}${g.countDelta} 檔` : '檔';
-  const identText = g.gone
-    ? `整族退出前 ${TOP} 大${shiftText}`
-    : `${okuText(g.value)} · 佔 ${num(g.share)}%${shiftText}`;
-  const priceText = g.gone
-    ? '已退榜'
-    : `${g.flowPct === null ? '新進榜' : signedPct(g.flowPct)}
-       · 加權 <em class="${trend(g.chg)}">${signedPct(g.chg, 2)}</em>`;
-
-  const summary = `<div class="rank"><span class="no">${g.count}</span>
-        <span class="delta ${trend(g.countDelta)}">${countText}</span></div>
-      <div class="ident"><span class="name">${esc(g.name)}</span>
-        <span class="code">${identText}</span></div>
-      <div class="figures">${flowText}
-        <span class="price">${priceText}</span></div>
-      ${flowBar(g.flow, maxFlow)}`;
-
-  // 整族退出榜外的沒有當日成分股可以展開，就畫成一般的列
-  if (g.gone) return `<div class="row">${summary}</div>`;
-
+/**
+ * 族群表的一列（A 版面）：檔數、成交值、佔比、佔比位移的長條（中線往右流入、往左流出，
+ * 長度對比這一頁最大的位移）、位移、資金增減、加權漲跌。手機上只留名稱、位移、長條與一行小字。
+ */
+function sectorRow(g, maxShift) {
+  const sg = (v, d, suf) => (v === null || v === undefined ? '—' : `${v > 0 ? '+' : ''}${v.toFixed(d)}${suf}`);
+  const flow = g.flow === null ? '<b class="flat">NEW</b>'
+    : `<b class="${trend(g.flow)}">${g.flow > 0 ? '+' : ''}${okuText(g.flow)}</b>`;
+  const chg = g.gone ? '<span class="flat">已退榜</span>'
+    : `<span class="${trend(g.chg)}">${signedPct(g.chg, 2)}</span>`;
+  const delta = g.countDelta ? `<em class="${trend(g.countDelta)}">${g.countDelta > 0 ? '+' : ''}${g.countDelta}</em>` : '';
+  const w = g.shift === null || !maxShift ? 0 : Math.min(50, (Math.abs(g.shift) / maxShift) * 50);
+  const bar = `<span class="srow__bar"><i class="${trend(g.shift)}" style="${g.shift >= 0 ? 'left' : 'right'}:50%;width:${w.toFixed(1)}%"></i></span>`;
+  const meta = g.gone ? `整族退出前 ${TOP} 大`
+    : `${okuText(g.value)} · 佔 ${num(g.share)}%${g.flowPct === null ? ' · 新進榜' : ` · ${signedPct(g.flowPct)}`}`;
+  const summary = `<span class="srow__name">${esc(g.name)}<small class="srow__meta">${meta}</small></span>
+      <span class="srow__n num">${g.count}${delta}</span>
+      <span class="srow__v num">${g.gone ? '—' : okuText(g.value)}</span>
+      <span class="srow__s num">${g.gone ? '—' : `${num(g.share)}%`}</span>
+      ${bar}
+      <span class="srow__pp num ${trend(g.shift)}">${sg(g.shift, 2, 'pp')}</span>
+      <span class="srow__f num">${flow}</span>
+      <span class="srow__c num">${chg}</span>`;
+  if (g.gone) return `<div class="srow">${summary}</div>`;
   return `<details class="sector">
-    <summary class="row">${summary}</summary>
+    <summary class="srow">${summary}</summary>
     <div class="sector__body" data-sector="${esc(g.name)}"></div>
   </details>`;
+}
+
+/** 族群表的欄名。排序中的那一欄標琥珀色與 ▼。 */
+function sectorHead() {
+  const on = (k) => (state.sectorSort === k ? ' class="is-sort"' : '');
+  return `<div class="srow srow--head" aria-hidden="true">
+    <span class="srow__name">族群</span><span class="srow__n">檔數</span>
+    <span class="srow__v"${on('value')}>成交值${state.sectorSort === 'value' ? ' ▼' : ''}</span><span class="srow__s">佔比</span>
+    <span class="srow__bar srow__bar--head">← 流出　佔比位移　流入 →</span>
+    <span class="srow__pp"${on('shift')}>位移${state.sectorSort === 'shift' ? ' ▼' : ''}</span>
+    <span class="srow__f"${on('flow')}>資金增減${state.sectorSort === 'flow' ? ' ▼' : ''}</span>
+    <span class="srow__c">加權漲跌</span></div>`;
+}
+
+/** 族群頁右邊：佔比位移流入、流出各前三。 */
+function sectorMovers(groups) {
+  const real = groups.filter((g) => g.name !== UNGROUPED_LABEL && g.shift !== null);
+  if (real.length < 2) return '';
+  const li = (g) => `<li><span>${esc(g.name)}</span><b class="num ${trend(g.shift)}">${g.shift > 0 ? '+' : ''}${g.shift.toFixed(2)}pp</b></li>`;
+  const by = real.slice().sort((a, b) => b.shift - a.shift);
+  const ins = by.filter((g) => g.shift > 0).slice(0, 3);
+  const outs = by.filter((g) => g.shift < 0).reverse().slice(0, 3);
+  return `<div class="movers">
+    ${ins.length ? `<p class="movers__lab">流入最多</p><ul>${ins.map(li).join('')}</ul>` : ''}
+    ${outs.length ? `<p class="movers__lab">流出最多</p><ul>${outs.map(li).join('')}</ul>` : ''}
+  </div>`;
 }
 
 /** 目前有效的分類軸。兩種並存，任一邊缺資料就退到另一邊；兩邊都沒有回傳 null。 */
@@ -4748,7 +4789,7 @@ function groupingNote(mode, topCount, ungrouped) {
  * 族群頁的一句話。金額增減會被大盤整體的縮放帶著走，所以「錢從哪一族轉到哪一族」
  * 一律用抽掉縮放的佔比位移（pp）來挑，金額只是拿來標出規模。
  */
-function sectorSay(mode, baseDate, totalFlowPct, marketChg, inflow, outflow, groups, totalValue) {
+function sectorSay(mode, baseDate, totalFlowPct, marketChg, inflow, outflow, groups, totalValue, say = takeaway) {
   const axis = mode === 'theme' ? '題材族群' : '官方產業';
   const real = groups.filter((g) => g.name !== UNGROUPED_LABEL);
   const shifted = real.filter((g) => g.shift !== null).slice().sort((a, b) => b.shift - a.shift);
@@ -4764,7 +4805,7 @@ function sectorSay(mode, baseDate, totalFlowPct, marketChg, inflow, outflow, gro
 
   if (!baseDate || shifted.length < 2) {
     const biggest = real.reduce((a, b) => (b.value > a.value ? b : a), real[0]);
-    return takeaway(`${state.date} 沒有可以比較的基準日，只看得出當下的分佈：榜上前 ${TOP} 大共
+    return say(`${state.date} 沒有可以比較的基準日，只看得出當下的分佈：榜上前 ${TOP} 大共
       ${okuText(totalValue)}，最大的一族是 <b>${esc(biggest.name)}</b>（${okuText(biggest.value)}、
       佔 ${num(biggest.share)}%）。`, sub, stats, note);
   }
@@ -4776,7 +4817,7 @@ function sectorSay(mode, baseDate, totalFlowPct, marketChg, inflow, outflow, gro
   const who = (g) => tint(g.shift, `<b>${esc(g.name)}</b>`);
   const inTop = shifted[0];
   const outTop = shifted[shifted.length - 1];
-  return takeaway(
+  return say(
     `對比 ${baseDate}，榜上整體 ${tint(totalFlowPct, signedPct(totalFlowPct))}、成交值加權
      ${tint(marketChg, signedPct(marketChg, 2))}，${axis}裡 ${tint(1, `${inflow} 族流入`)}、
      ${tint(-1, `${outflow} 族流出`)}；抽掉大盤縮放之後，錢最明顯往 ${who(inTop)} 集中
@@ -4805,7 +4846,7 @@ async function renderSector(view) {
     if (b.name === UNGROUPED_LABEL) return -1;
     return sorters[state.sectorSort](a, b);
   });
-  const maxFlow = Math.max(...groups.map((g) => Math.abs(g.flow || 0)));
+  const maxShift = Math.max(0, ...groups.map((g) => Math.abs(g.shift || 0)));
 
   const inflow = groups.filter((g) => g.flow > 0).length;
   const outflow = groups.filter((g) => g.flow < 0).length;
@@ -4815,21 +4856,40 @@ async function renderSector(view) {
   // 連動美股只有族群頁講得到（要展開一族才看得到那一行），流向頁沒有可以展開的列
   const note = groupingNote(mode, topStocks.length, ungrouped) + (mode === 'theme' ? usNote() : '');
 
+  // 一句話拆成兩塊：統計格放最上面一整排，句子與流入流出前三放表格右邊
+  let tiles = '';
+  const side = sectorSay(mode, baseDate, totalFlowPct, marketChg, inflow, outflow, groups, totalValue,
+    (sentence, sub, stats, why) => {
+      tiles = `<div class="stat-grid stat-grid--4 card">${stats.map((x) =>
+        `<div class="stat"><b class="${(x.cls || '').replace('sm', '')}">${x.b}</b><span>${x.span}</span></div>`).join('')}</div>`;
+      return `<section class="card sector-say">
+        <h2>一句話 <small>${esc(sub)}</small></h2>
+        <p class="lede">${sentence}</p>
+        ${sectorMovers(groups)}
+        <p class="note">${why}</p>
+      </section>`;
+    });
+
   view.innerHTML = `
     <div class="controls">
       ${hasIndustry() && hasThemes() ? pills('grouping', GROUPINGS, mode) : ''}
       ${pills('baseline', BASELINES, state.baseline)}
     </div>
-    ${sectorSay(mode, baseDate, totalFlowPct, marketChg, inflow, outflow, groups, totalValue)}
+    ${tiles}
     <div class="controls">${pills('sectorsort', SECTOR_SORTS, state.sectorSort)}</div>
-    <section class="card">
-      <h2>${mode === 'theme' ? '題材族群' : '官方產業'}
-        <small>${groups.filter((g) => !g.gone).length} 族群在榜${baseDate ? ` · 資金流向 vs ${baseDate}` : ''}</small></h2>
-      ${groups.map((g) => sectorRow(g, maxFlow)).join('')}
-      <p class="note">紅條向右是資金流入、綠條向左是流出，長度對比當日最大流量。
-        成交值是買賣雙邊的總量、本身沒有方向，「加權」是成交值加權的漲跌幅，
-        看的是這些錢把價格推上去還是砍下來。點一列可以展開該族群當日在榜的個股。${note}</p>
-    </section>`;
+    <div class="sector-grid">
+      <section class="card sector-table">
+        <h2>${mode === 'theme' ? '題材族群' : '官方產業'}
+          <small>${groups.filter((g) => !g.gone).length} 族群在榜${baseDate ? ` · 資金流向 vs ${baseDate}` : ''}</small></h2>
+        ${sectorHead()}
+        ${groups.map((g) => sectorRow(g, maxShift)).join('')}
+        <p class="note">長條是<b>佔比位移</b>：抽掉大盤整體縮放之後，這一族佔前 ${TOP} 大成交值的比重變了幾個百分點，
+          紅色往右是錢移進來、綠色往左是移出去，長度對比這一頁最大的位移。
+          成交值是買賣雙邊的總量、本身沒有方向，「加權漲跌」是成交值加權的漲跌幅，
+          看的是這些錢把價格推上去還是砍下來。點一列可以展開該族群當日在榜的個股。${note}</p>
+      </section>
+      ${side}
+    </div>`;
 
   // 展開時才填內容，200 檔一次全渲染沒必要
   const baseRanks = rankMap(base);
@@ -6077,38 +6137,53 @@ function signed(pct) {
 }
 
 /**
- * 大盤頁的一句話。今天的集中度單看一個百分比沒有意義，要跟這段期間的平均比，
- * 才知道錢是比平常更集中在少數幾檔，還是散到更多股票上去。
+ * 大盤頁左上那一塊：大數字、對前一日、這段期間的平均與高低，加一句集中度的判讀。
+ * 期間跟著上面的 60 日／120 日／全部走。
  */
-function marketSay(labels, shares, shareNow, top10Now, value, dod) {
-  // 樣本太少時平均值幾乎就是今天自己，拿來對照沒有意義，寧可不講這一句
-  const known = shares.filter((v) => v !== null);
-  const avg = known.length >= 5 ? known.reduce((a, b) => a + b, 0) / known.length : null;
-  const gap = avg === null || shareNow === null ? null : shareNow - avg;
-  const stats = [
-    { b: num(value, 0), span: `${scopeLabel()}成交值（億）` },
-    { b: signed(dod), span: '對比前一日', cls: trend(dod) },
-    { b: `${num(shareNow)}%`, span: `前 ${TOP} 大佔比` },
-    ...(gap === null ? [] : [{
-      b: `${gap > 0 ? '+' : ''}${num(gap)}pp`,
-      span: `集中度對比 ${labels.length} 日均`,
-      cls: trend(gap),
-    }]),
-  ];
-  const note = `成交值是本站追蹤範圍（普通股與 ETF，已排除權證等商品）的合計，
-    與交易所公布的市場總成交值會有小幅差異。`;
-  const mood = gap === null
-    ? ''
-    : Math.abs(gap) < 0.5
-      ? `跟近 ${labels.length} 個交易日的平均 ${num(avg)}% 差不多，集中度沒什麼變`
-      : gap > 0
-        ? `比近 ${labels.length} 個交易日的平均 ${num(avg)}% 高 ${num(gap)} 個百分點，錢比平常更集中在少數幾檔`
-        : `比近 ${labels.length} 個交易日的平均 ${num(avg)}% 低 ${num(-gap)} 個百分點，錢比平常更擴散`;
-  return takeaway(
-    `${state.date} ${esc(scopeLabel())}成交值 <b>${num(value, 0)} 億</b>，對比前一日
-     ${tint(dod, signed(dod))}；前 ${TOP} 大佔 ${num(shareNow)}%、前 10 大佔 ${num(top10Now)}%${
-      mood ? `，${mood}` : ''}。`,
-    `${state.date} 市場概況 · ${scopeLabel()}`, stats, note);
+function marketHero(labels, market, shareNow, top10Now, avgShare, dod) {
+  const pts = market.map((v, i) => ({ v, d: labels[i] })).filter((p) => p.v !== null && p.v !== undefined);
+  const value = pts.length ? pts[pts.length - 1].v : null;
+  const avg = pts.length ? pts.reduce((x, p) => x + p.v, 0) / pts.length : null;
+  const hi = pts.reduce((x, p) => (!x || p.v > x.v ? p : x), null);
+  const lo = pts.reduce((x, p) => (!x || p.v < x.v ? p : x), null);
+  const vsAvg = avg ? (value / avg - 1) * 100 : null;
+  const gap = avgShare === null || shareNow === null ? null : shareNow - avgShare;
+  const mood = gap === null ? ''
+    : Math.abs(gap) < 0.5 ? `集中度跟近 ${labels.length} 日的平均差不多`
+      : gap > 0 ? `錢比平常<b class="accent">更集中</b>在少數幾檔：前 ${TOP} 大佔 ${num(shareNow)}%，比 ${labels.length} 日平均高 ${num(gap)} 個百分點`
+        : `錢比平常<b class="accent">更擴散</b>：前 ${TOP} 大佔 ${num(shareNow)}%，比 ${labels.length} 日平均低 ${num(-gap)} 個百分點`;
+  const md = (p) => (p ? `<small>${p.d.slice(5).replace('-', '/')}</small>` : '');
+  return `<section class="card mkt-hero">
+    <div class="mkt-hero__lab">${esc(scopeLabel())}成交值 · ${esc(state.date)}</div>
+    <div class="mkt-hero__big"><b class="num">${num(value, 0)}</b><span>億</span>
+      ${dod === null ? '' : `<em class="mkt-chip ${trend(dod)}">${signed(dod)} vs 前一日</em>`}</div>
+    <div class="mkt-hero__stats">
+      <div><span>${labels.length} 日平均</span><b class="num">${num(avg, 0)}<span class="unit">億</span></b></div>
+      <div><span>對平均</span><b class="num ${trend(vsAvg)}">${signedPct(vsAvg, 1)}</b></div>
+      <div><span>${labels.length} 日最高</span><b class="num">${num(hi?.v, 0)} ${md(hi)}</b></div>
+      <div><span>${labels.length} 日最低</span><b class="num">${num(lo?.v, 0)} ${md(lo)}</b></div>
+    </div>
+    ${mood ? `<p class="mkt-hero__say">${mood}${top10Now === null ? '' : `；前 10 大就佔 ${num(top10Now)}%`}。</p>` : ''}
+    <p class="note">本站追蹤範圍（普通股與 ETF，已排除權證等商品）的合計，與交易所公布的總成交值會有小幅差異。</p>
+  </section>`;
+}
+
+/** 大盤頁右下：期貨與散戶的幾個數字（futpage.json，跟期貨籌碼頁同一份），點過去看細節。 */
+async function paintMarketSide(box) {
+  if (!box) return;
+  const F = await getJSON(`${DATA}/futpage.json`).catch(() => null);
+  if (!box.isConnected) return;
+  const lotsSigned = (v) => `${v > 0 ? '+' : ''}${num(v, 0)}<span class="unit">口</span>`;
+  const row = (k, v, cls = '') => `<div class="mkt-side__row"><span>${k}</span><b class="num ${cls}">${v}</b></div>`;
+  const n = F && F.net;
+  const r = F && F.retail;
+  box.innerHTML = `<h2>其他盤勢 ${F ? `<small>期貨 ${esc(F.asof)}</small>` : ''}</h2>
+    ${n ? row(`外資約當大台${n.now < 0 ? '淨空' : '淨多'}`, `${num(Math.abs(n.now), 0)}<span class="unit">口</span>`, trend(n.now))
+      + row('在近一年的位置', `第 ${n.rank}%`)
+      + row('20 日變化', lotsSigned(n.chg20), trend(n.chg20))
+      + row('5 日變化', lotsSigned(n.chg5), trend(n.chg5)) : '<p class="hint">沒有期貨資料。</p>'}
+    ${r ? row(`散戶${r.now >= 0 ? '偏多' : '偏空'}（小台多空比）`, signedPct(r.now, 1), trend(r.now)) : ''}
+    <div class="mkt-side__links"><a class="accent" href="futures.html">期貨籌碼 →</a><a class="accent" href="#/sector">族群資金 →</a><a class="accent" href="cycle.html">景氣循環 →</a></div>`;
 }
 
 async function renderMarket(view) {
@@ -6133,30 +6208,43 @@ async function renderMarket(view) {
     : null;
   const share = (v) => (ser.marketValues[at] ? (v / ser.marketValues[at]) * 100 : null);
 
+  const avgShare = (() => {
+    const known = ratioSeries(top200, market).filter((v) => v !== null);
+    return known.length >= 5 ? known.reduce((x, y) => x + y, 0) / known.length : null;
+  })();
   view.innerHTML = `
     <div class="controls">${pills('span', SPANS, state.span)}</div>
-    ${marketSay(labels, ratioSeries(top200, market), share(ser.top200Values[at]),
-      share(ser.top10Values[at]), ser.marketValues[at], dod)}
-    <section class="card">
-      <h2>成交值走勢 <small>億元</small></h2>
-      <div class="chart-box lwc" id="c-market"></div>
-    </section>
-    <section class="card">
-      <h2>資金集中度 <small>前 N 大佔大盤成交值的比重</small></h2>
-      <div class="chart-box lwc" id="c-share"></div>
-      <p class="note">往上代表錢集中到少數幾檔，往下代表資金擴散到更多股票。</p>
-    </section>
+    <div class="mkt-grid">
+      ${marketHero(labels, market, share(ser.top200Values[at]), share(ser.top10Values[at]), avgShare, dod)}
+      <section class="card mkt-value">
+        <h2>成交值走勢 <small>億元 · 每根一天 · 虛線是 ${labels.length} 日平均</small></h2>
+        <div class="chart-box lwc" id="c-market"></div>
+      </section>
+      <section class="card mkt-share">
+        <h2>資金集中度 <small>前 N 大佔${esc(scopeLabel())}成交值的比重</small></h2>
+        <div class="chart-box lwc" id="c-share"></div>
+        <p class="note">往上代表錢集中到少數幾檔，往下代表資金擴散到更多股票。</p>
+      </section>
+      <section class="card mkt-side" id="mkt-side"><h2>其他盤勢</h2><p class="hint">載入中…</p></section>
+    </div>
     <div id="margin-box"></div>`;
 
+  paintMarketSide($('#mkt-side'));
   try {
     const LWC = await LWChart.load();
+    const css = getComputedStyle(document.documentElement);
+    const hot = css.getPropertyValue('--accent').trim() || '#F5A524';
+    const dim = css.getPropertyValue('--bar-dim').trim() || '#3A4654';
+    const known = market.filter((v) => v !== null && v !== undefined);
+    const avg = known.length ? known.reduce((x, y) => x + y, 0) / known.length : null;
     drawLine(LWC, $('#c-market'), labels, [
-      { data: market, color: LINE.market, label: scopeLabel() },
-      { data: top200, color: LINE.top200, label: '前 200 大' },
-    ], { emptyText: '無資料' });
+      { kind: 'bar', data: market, color: dim, colors: market.map((_, i) => (i === market.length - 1 ? hot : dim)),
+        label: scopeLabel() },
+      { data: market.map(() => avg), color: '--muted', label: `${labels.length} 日平均`, dash: true, thin: true },
+    ], { emptyText: '無資料', digits: 0 });
     drawLine(LWC, $('#c-share'), labels, [
-      { data: ratioSeries(top200, market), color: LINE.top200, label: '前 200 大' },
-      { data: ratioSeries(top10, market), color: LINE.top10, label: '前 10 大' },
+      { data: ratioSeries(top200, market), color: '--accent', label: '前 200 大' },
+      { data: ratioSeries(top10, market), color: LINE.top10Alt, label: '前 10 大' },
     ], { suffix: '%', emptyText: '無資料' });
   } catch (err) {
     document.querySelectorAll('.chart-box').forEach((box) => {

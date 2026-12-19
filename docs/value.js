@@ -279,6 +279,46 @@ const STANCE = {
   wait: { title: '還沒跌到第一份', act: '離高點有一段了，但還不到第一份資金的位置；耐心等。', tone: 'ok' },
 };
 
+/**
+ * 分批的梯子：60 日高點在左、低點在右，每一份的點位一道刻度，白色那條是現在。
+ * 已經跌到的那幾份打勾；跌過的那一段底色是琥珀色。
+ */
+function ladderBar(tx, t, r) {
+  const hi = tx.hi;
+  const lo = Math.min(tx.lo, tx.c, ...t.levels) * 0.995;
+  const x = (v) => Math.max(0, Math.min(100, ((hi - v) / (hi - lo)) * 100));
+  const marks = t.levels.map((lvl, k) => `<i class="val-ladder__mark${k < t.used ? ' is-on' : ''}" style="left:${x(lvl).toFixed(2)}%">
+      <span>第 ${k + 1} 份${k < t.used ? ' ✓' : ''}<br><b>${fmt(lvl, 0)}</b></span></i>`).join('');
+  return `<div class="val-ladder" role="img" aria-label="離 ${r.lookback} 日高點 ${pct(tx.dd)}，已到第 ${t.used} 份（共 ${t.total} 份，最後一份不動）">
+    <span class="val-ladder__end">高 ${fmt(hi, 0)}</span><span class="val-ladder__end is-lo">低 ${fmt(lo, 0)}</span>
+    <div class="val-ladder__track"><i class="val-ladder__done" style="width:${x(tx.c).toFixed(2)}%"></i>${marks}
+      <i class="val-ladder__now" style="left:${x(tx.c).toFixed(2)}%"><span>現在 <b>${fmt(tx.c, 0)}</b></span></i></div>
+  </div>`;
+}
+
+/** 「今天」右下：營收年增最快的幾個題材，與成分股本益比落在自己區間的哪一段 */
+function themePeek(d) {
+  const rows = d.themes.slice().sort((a, b) => (b.yoy ?? -Infinity) - (a.yoy ?? -Infinity)).slice(0, 6);
+  if (!rows.length) return '';
+  const bar = (lv) => {
+    const n = (lv.cheap || 0) + (lv.below || 0) + (lv.above || 0) + (lv.pricey || 0);
+    if (!n) return '<span class="val-mix val-mix--none">不評價</span>';
+    return `<span class="val-mix" title="${['cheap', 'below', 'above', 'pricey'].map((k) => `${LEVEL[k]} ${lv[k] || 0}`).join('、')}">${
+      ['cheap', 'below', 'above', 'pricey'].filter((k) => lv[k]).map((k) => `<i class="val-mix--${k}" style="flex:${lv[k]}"></i>`).join('')}</span>`;
+  };
+  return `<section class="card val-peek">
+    <h2>挑哪一族 <small>營收年增最快的題材 · 成分股本益比落在自己五年區間的哪一段</small>
+      <button type="button" class="val-go" data-vsec="theme">全部 ${d.themes.length} 族 →</button></h2>
+    <div class="tbl-wrap"><table class="tbl val-peek__tbl">
+      <thead><tr><th>題材</th><th class="is-sort">營收年增 ▼</th><th>創新高</th><th>便宜 ← 本益比位置 → 貴</th></tr></thead>
+      <tbody>${rows.map((t) => `<tr><th><b>${esc(t.g)}</b> <small>${esc(t.s)}</small></th>
+        <td class="num ${dir(t.yoy)}">${t.yoy === null ? '—' : pct(t.yoy, 0)}</td>
+        <td class="num">${t.high}/${t.revN}</td><td>${bar(t.lv)}</td></tr>`).join('')}</tbody>
+    </table></div>
+    <p class="note">色條由左到右：${['cheap', 'below', 'above', 'pricey'].map((k) => `<span class="val-key val-mix--${k}"></span>${LEVEL[k]}`).join('　')}。</p>
+  </section>`;
+}
+
 function marketView(d) {
   const m = d.market;
   const tx = m.taiex;
@@ -296,32 +336,41 @@ function marketView(d) {
     </li>`;
   }).join('') + `<li><span>第 ${t.total} 份</span><span>永遠不動：不 All in</span><span class="rule-ladder__now">—</span></li>`;
 
-  const tsCard = ts ? `<section class="card">
+  const t2 = d.stocks && d.stocks['2330'];
+  const tsCard = ts ? `<section class="card val-tsmc">
       <h2>台積電 <small>佔大盤約四成</small></h2>
-      <p class="rule-level rule-level--${m.tsmcSignal ? 'warn' : 'ok'}">
-        <b>${m.tsmcSignal ? '台積電下跌：進場訊號' : '台積電沒有明顯下跌'}</b>
-        <span>收 ${fmt(ts.c)}（${pct(ts.chg, 2)}），離 ${r.lookback} 日高點 ${pct(ts.dd)}</span>
-      </p>
+      <div class="val-tsmc__body">
+        <b class="val-tsmc__big ${m.tsmcSignal ? 'is-warn' : 'is-ok'}">${m.tsmcSignal ? '下跌：進場訊號' : '沒有明顯下跌'}</b>
+        <p class="num">收 ${fmt(ts.c)}（${pct(ts.chg, 2)}）· 離 ${r.lookback} 日高 <em class="${dir(ts.dd)}">${pct(ts.dd)}</em>（門檻 ${r.tsmcDd}%）</p>
+        ${t2 && t2.pe ? `<div class="val-tsmc__pe"><span>本益比 <b class="num">${fmt(t2.pe, 1)} 倍</b> ${lvChip(t2.peLv)}</span>${bandBar(t2.pe, t2.peBand)}
+          ${t2.peBand ? `<small class="num">近 ${t2.peBand.years} 年 平均最低 ${fmt(t2.peBand.lo, 1)}／平均 ${fmt(t2.peBand.avg, 1)}／平均最高 ${fmt(t2.peBand.hi, 1)}</small>` : ''}</div>` : ''}
+      </div>
       <p class="note">規則：單日跌 ${Math.abs(r.tsmcDay)}% 以上，或離 ${r.lookback} 日高點跌 ${Math.abs(r.tsmcDd)}% 以上。
         業績好的權值股跌下來會有買盤支撐，而大盤跟著它走——所以它跌的那天，布局的是<b>市值型 ETF</b>，
         勇敢一點才是正 2。</p>
     </section>` : '';
 
-  return `<section class="card">
-      <h2>加權指數 <small>${esc(tx.d)} 收盤</small></h2>
-      <p class="rule-level rule-level--${st.tone}"><b>${esc(st.title)}</b><span>${esc(st.act)}</span></p>
-      <div class="stat-grid">
-        <div class="stat"><b>${fmt(tx.c, 0)}</b><span>加權 <em class="${dir(tx.chg)}">${pct(tx.chg, 2)}</em></span></div>
-        <div class="stat"><b class="${dir(tx.dd)}">${pct(tx.dd)}</b><span>離 ${r.lookback} 日高點</span></div>
-        <div class="stat"><b>${t.used} / ${t.total}</b><span>該動用的資金份數</span></div>
-        <div class="stat"><b>${pct(tx.range)}</b><span>${r.lookback} 日高低差</span></div>
+  return `<div class="val-grid">
+    <section class="card val-hero is-${st.tone}">
+      <span class="val-hero__lab">大盤判斷 · 加權指數 ${esc(tx.d)}</span>
+      <b class="val-hero__big">${esc(st.title)}</b>
+      <p>${esc(st.act)}</p>
+      <div class="val-hero__stats">
+        <div><span>加權 <em class="${dir(tx.chg)}">${pct(tx.chg, 2)}</em></span><b class="num">${fmt(tx.c, 0)}</b></div>
+        <div><span>離 ${r.lookback} 日高點</span><b class="num ${dir(tx.dd)}">${pct(tx.dd)}</b></div>
+        <div><span>該動用的資金</span><b class="num accent">${t.used} / ${t.total} 份</b></div>
       </div>
-      <ol class="rule-ladder">${ladder}</ol>
-      <p class="note">高點是最近 ${r.lookback} 個交易日的最高收盤 ${fmt(tx.hi, 0)}。單日跌 ${Math.abs(r.dipDay)}% 算下跌、
+    </section>
+    <section class="card val-ladder-card">
+      <h2>分批的梯子 <small>${r.lookback} 日高點 ${fmt(tx.hi, 0)} · 每跌 ${t.step}% 動一份 · 第 ${t.total} 份永遠不動</small></h2>
+      ${ladderBar(tx, t, r)}
+      <details class="val-ladder__more"><summary>每一份的點位</summary><ol class="rule-ladder">${ladder}</ol></details>
+      <p class="note">高點是最近 ${r.lookback} 個交易日的最高收盤 ${fmt(tx.hi, 0)}，${r.lookback} 日高低差 ${pct(tx.range)}。單日跌 ${Math.abs(r.dipDay)}% 算下跌、
         ${Math.abs(r.crashDay)}% 算大跌；離高點不到 ${Math.abs(r.nearHigh)}% 算高檔。</p>
     </section>
     ${tsCard}
-    <section class="card">
+    ${themePeek(d)}
+    <section class="card val-lev">
       <h2>正 2 <small>槓桿 ETF</small></h2>
       <p class="rule-level rule-level--${m.box ? 'stop' : 'ok'}">
         <b>${m.box ? '盤整中：正 2 會越盤越低' : '不是區間盤整'}</b>
@@ -330,7 +379,8 @@ function marketView(d) {
       <p class="note">正 2 每天重設槓桿：漲了加碼、跌了減碼。一路漲會超過兩倍，一路跌也不會歸零，
         最怕的是<b>來回盤整</b>——加碼後碰到下跌多賠、減碼後碰到上漲少賺。預期往上才定期定額買；
         預期盤整或下跌就完全不要買；不會預測的話，只在大跌時分散資金慢慢買。</p>
-    </section>`;
+    </section>
+  </div>`;
 }
 
 // --------------------------------------------------------------------------
