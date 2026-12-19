@@ -766,6 +766,8 @@ docs/               GitHub Pages 網站根目錄
   index.html app.js style.css sw.js manifest.webmanifest icons/
   stock.js           個股頁（#/stock/代號），2026-12 從 app.js 拆出來：傳統 script、跟 app.js 共用全域，
                     第一次進個股頁或首頁閒下來時才載（app.js 的 loadLazy／prefetchLazy），sw.js 一樣預載
+  tech.js            後續、研究、週月、爆量、均線、MACD、RSI、組合那幾頁，2026-12 從 app.js 拆出來，載法同 stock.js。
+                    開站就要用的常數（PERIODS、MA_WINDOWS、COMBO_CONDS……）留在 app.js
   nav.js             兩層導覽、全站個股搜尋框與底部 tab bar 的行為，15 頁共用。
                     導覽清單（NAV）只有這一份，各頁的 <nav> 都是空殼
   us.html us.js      「美股 × 台股連動」——獨立的一頁，不是排行榜那支 SPA 的分頁，
