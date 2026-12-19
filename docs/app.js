@@ -2774,36 +2774,36 @@ function holderRow(entry) {
 }
 
 /**
- * 大戶清單。手機一列擠著三段 chip（千張／散戶／股東）加右邊三行數字，桌面一段一欄
- * ——這一頁的四張榜排序依據各不相同（大戶比例、戶數、股東人數），欄位攤開才看得出
- * 「這一張是依哪一個數字排的」。
+ * 兩張並排用的精簡表（桌面）：變化欄多一條長條（長度對比這一張榜最大的變化），
+ * 戶數變化併進大戶戶數、人數變化併進股東人數，欄數從十一欄收到七欄，兩張才並排得下。
+ * 手機照舊用 holderRow。
  */
-const holderList = (entries) => listOf(entries, holderRow, () => ({
-  href: (e) => `#/holders/${e.stock.code}`,
-  cols: [
-    col('名次', W.rank, 'w-rank', (e) => `<b>${e.stock.rank}</b>`),
-    col('名稱', W.name, 'w-name',
-      (e) => wideName(e.stock.code, e.stock.name, e.stock.m)),
-    ...(hasIndustry() ? [colIndustry((e) => e.stock.code, true)] : []),
-    col(`${state.holderLots} 張以上`, W.pp, 'w-num w-val',
-      (e) => pctText(bigAt(e.cur))),
-    col('變化', W.pp, 'w-num', (e) => {
-      const d = holderDelta(e, bigAt);
-      return d === null ? '—' : `<em class="${trend(d)}">${ppText(d)}</em>`;
-    }),
-    col('大戶戶數', W.heads, 'w-num', (e) => headsText(bigHeads(e.cur))),
-    col('戶數變化', W.pp, 'w-num', (e) => {
-      const d = holderDelta(e, bigHeads);
-      return d === null ? '—' : `<em class="${trend(d)}">${headsDelta(d)}</em>`;
-    }),
-    col('散戶', W.pct, 'w-num', (e) => pctText(smallAt(e.cur))),
-    col('股東人數', W.heads, 'w-num', (e) => peopleText(e.cur[H_PEOPLE])),
-    col('人數變化', W.pp, 'w-num', (e) => {
-      const d = peopleChange(e);
-      return d === null ? '—' : `<em class="${trend(d)}">${signedPct(d, 1)}</em>`;
-    }),
-  ],
-}));
+const holderPairList = (entries) => listOf(entries, holderRow, (list) => {
+  const max = Math.max(...list.map((e) => Math.abs(holderDelta(e, bigAt) || 0)), 1e-9);
+  const tail = (v, text) => (v === null ? '' : ` <small class="${trend(v)}">${text}</small>`);
+  return {
+    href: (e) => `#/holders/${e.stock.code}`,
+    cols: [
+      col('名次', '2.6rem', 'w-rank', (e) => e.stock.rank),
+      col('名稱', W.name, 'w-name', (e) => wideName(e.stock.code, e.stock.name)),
+      col(`${state.holderLots} 張以上`, W.pp, 'w-num', (e) => pctText(bigAt(e.cur))),
+      col('變化', 'minmax(6.5rem, 1fr)', 'w-num hd-chg', (e) => {
+        const d = holderDelta(e, bigAt);
+        if (d === null) return '—';
+        return `<span class="hd-bar"><i class="${trend(d)}" style="width:${((Math.abs(d) / max) * 100).toFixed(1)}%"></i></span><em class="${trend(d)}">${ppText(d)}</em>`;
+      }),
+      col('大戶戶數', 'minmax(4.6rem, 5.6rem)', 'w-num hd-mix', (e) => {
+        const d = holderDelta(e, bigHeads);
+        return `${num(bigHeads(e.cur), 0)}${tail(d, headsDelta(d))}`;
+      }),
+      col('散戶', W.pct, 'w-num', (e) => pctText(smallAt(e.cur))),
+      col('股東人數', 'minmax(6.6rem, 7.6rem)', 'w-num hd-mix', (e) => {
+        const d = peopleChange(e);
+        return `${peopleText(e.cur[H_PEOPLE]).replace(/ ?人$/, '')}${tail(d, signedPct(d, 1))}`;
+      }),
+    ],
+  };
+});
 
 /** 這一頁共用的一段話：這些數字能講什麼、不能講什麼。 */
 const HOLDER_CAVEAT = `集保分的是<b>帳戶</b>不是實質股東：外資持股掛在保管銀行底下，
@@ -2814,8 +2814,10 @@ const HOLDER_CAVEAT = `集保分的是<b>帳戶</b>不是實質股東：外資�
 
 /** 門檻選單。散戶那一段固定在 100 張以下，只有大戶這一頭跟著選。 */
 const holderLotsControls = () => `
-  <div class="controls">${pills('holderlots', HOLDER_LOTS, state.holderLots)}</div>
-  <div class="controls">${pills('holderspan', HOLDER_SPANS, state.holderSpan)}</div>`;
+  <div class="controls hd-controls bt-anchor">
+    <span class="hd-lab">大戶門檻</span>${pills('holderlots', HOLDER_LOTS, state.holderLots)}
+    <span class="hd-lab hd-lab--span">比較</span>${pills('holderspan', HOLDER_SPANS, state.holderSpan)}
+  </div>`;
 
 async function renderHolderList(view, index) {
   const weeks = index.weeks || [];
@@ -2880,8 +2882,8 @@ async function renderHolderList(view, index) {
     { b: pctText(mid(rows.map((r) => cumAt(r.cur, alt.level)))), span: `${alt.label}中位數` },
     { b: pctText(mid(rows.map((r) => smallAt(r.cur)))), span: '散戶比例中位數' },
     { b: graded.length ? pair(up.length, down.length) : '—', span: '加碼／減碼（檔）' },
-    { b: peopleAll === null ? '—' : signedPct(peopleAll, 2), span: '股東人數合計', cls: trend(peopleAll) },
-    { b: `${rows.length}/${top.length}`, span: '榜上查得到集保' },
+    { b: peopleAll === null ? '—' : signedPct(peopleAll, 2), span: `股東人數合計 · ${spec.label}`, cls: trend(peopleAll) },
+    { b: `${rows.length} / ${top.length}`, span: `查得到集保 · 成交值前 ${TOP}` },
   ];
 
   const baseText = base
@@ -2904,11 +2906,26 @@ async function renderHolderList(view, index) {
 
   view.innerHTML = `
     ${holderLotsControls()}
-    <section class="card">
-      <h2>集保股權分散 <small>資料日 ${esc(cur.d)} · ${esc(baseText)}</small></h2>
-      <div class="stat-grid">${stats
+    <section class="card hd-stats">
+      <div class="stat-grid stat-grid--6">${stats
         .map((s) => `<div class="stat"><b class="${s.cls || ''}">${s.b}</b><span>${s.span}</span></div>`)
         .join('')}</div>
+    </section>
+    <div class="hd-pair">
+    ${listCard('大戶加碼', `${spec.label}${lotsText()}的比例增加最多 · 取前 ${HOLDER_TOP}`,
+      holderPairList(up.slice(0, HOLDER_TOP)),
+      base ? `這個期間榜上沒有任何一檔的${lotsText()}比例上升` : '沒有基準可比')}
+    ${listCard('大戶減碼', `${spec.label}${lotsText()}的比例減少最多 · 取前 ${HOLDER_TOP}`,
+      holderPairList(down.slice(0, HOLDER_TOP)),
+      base ? `這個期間榜上沒有任何一檔的${lotsText()}比例下降` : '沒有基準可比')}
+    ${listCard('籌碼最集中', `${lotsText()}的比例最高 · 取前 ${HOLDER_TOP}`,
+      holderPairList(concentrated.slice(0, HOLDER_TOP)))}
+    ${listCard('股東人數減少最多', `${spec.label} · 取前 ${HOLDER_TOP}`,
+      holderPairList(shrinking.slice(0, HOLDER_TOP)),
+      base ? '這個期間榜上沒有任何一檔的股東人數減少' : '沒有基準可比')}
+    </div>
+    <section class="card hd-foot">
+      <p class="hd-foot__date"><b>資料日 ${esc(cur.d)} ${esc(baseText)}</b> · 集保每週五結算一次，同一週的每個交易日看到的是同一份資料</p>
       <p class="note">大戶的門檻是選出來的：這一頁現在算的是<b>持股 ${state.holderLots} 張以上</b>
         （官方的第 ${LOT_LEVEL[state.holderLots]} 級以上）佔集保庫存數的比例。
         散戶那一頭固定是 100 張以下，不跟著門檻走 —— 兩邊都會動的話，
@@ -2917,21 +2934,10 @@ async function renderHolderList(view, index) {
         missing.length ? `，${missing.length} 檔查不到（${missing.slice(0, 5).map((s) => esc(s.code)).join('、')}${
           missing.length > 5 ? ' 等' : ''}）` : ''}${
         base ? `，其中 ${graded.length} 檔在 ${base.d} 那一份裡也查得到、算得出變化` : ''}。
-        集保每週五結算一次，所以同一週的每個交易日看到的是同一份資料。
+        桌面版的長條是變化的大小，長度對比同一張榜最大的那一檔；大戶戶數與股東人數後面的小字是同期間的變化。
         ${partialNote(cur, '本期')}${partialNote(base, '基準')}</p>
       ${gapNote}
     </section>
-    ${listCard('大戶加碼', `${spec.label}${lotsText()}的比例增加最多 · 取前 ${HOLDER_TOP}`,
-      holderList(up.slice(0, HOLDER_TOP)),
-      base ? `這個期間榜上沒有任何一檔的${lotsText()}比例上升` : '沒有基準可比')}
-    ${listCard('大戶減碼', `${spec.label}${lotsText()}的比例減少最多 · 取前 ${HOLDER_TOP}`,
-      holderList(down.slice(0, HOLDER_TOP)),
-      base ? `這個期間榜上沒有任何一檔的${lotsText()}比例下降` : '沒有基準可比')}
-    ${listCard('籌碼最集中', `${lotsText()}的比例最高 · 取前 ${HOLDER_TOP}`,
-      holderList(concentrated.slice(0, HOLDER_TOP)))}
-    ${listCard('股東人數減少最多', `${spec.label} · 取前 ${HOLDER_TOP}`,
-      holderList(shrinking.slice(0, HOLDER_TOP)),
-      base ? '這個期間榜上沒有任何一檔的股東人數減少' : '沒有基準可比')}
     <details class="card explain" data-fold="holders">
       <summary><h2>這一頁在講什麼 <small>以及不能拿它講什麼</small></h2></summary>
       <p class="note">${HOLDER_CAVEAT}</p>
@@ -4468,36 +4474,59 @@ function radarRow(entry, seq, ranked) {
 }
 
 /**
+ * 三大法人三段長條：外資、投信、自營各一條，從中線往右是買超、往左是賣超，
+ * 長度對比這一頁最大的單一法人金額——一眼看出是誰在買、誰在賣。
+ */
+function radarBars(r, max) {
+  const leg = (v, cls, name) => {
+    const w = max ? Math.min(50, (Math.abs(v) / max) * 50) : 0;
+    return `<i class="rd-leg rd-leg--${cls}" style="${v >= 0 ? 'left' : 'right'}:50%;width:${w.toFixed(1)}%" title="${name} ${num(v, 1)} 億"></i>`;
+  };
+  return `<span class="rd-bars">${leg(r.fo, 'fo', '外資')}${leg(r.tr, 'tr', '投信')}${leg(r.de, 'de', '自營')}</span>`;
+}
+
+/**
  * 雷達清單。這一頁是篩選器不是排行榜，桌面就把**每一條篩選條件看的那個數字**各給
  * 一欄：讀者按完漏斗，要能一眼核對「這幾檔憑什麼進來」。
  *
  * 連續與近 20 日來自衍生檔，那一天沒有那份檔就整欄不出——一整欄破折號只是佔位置，
  * 而上面的漏斗已經講過少了哪幾份。
  */
+/** 億元格，不帶單位（表頭講過了）。 */
+const rdOku = (v) => (v === null || v === undefined ? '—'
+  : `<em class="${trend(v)}">${signedOku(v).replace(' 億', '')}</em>`);
+
 const radarList = (entries, ranked) => listOf(entries,
   (r, i) => radarRow(r, i + 1, ranked),
   (list) => ({
     href: (r) => `#/stock/${r.code}`,
     cols: [
       colSeq,
-      col('名稱', W.name, 'w-name', (r) => wideName(r.code, r.name, r.market)),
-      ...(hasIndustry() ? [colIndustry((r) => r.code, true)] : []),
+      // 表頭已寫「億元」，產業收到名稱底下，騰出位置給三段長條
+      col('名稱', W.title, 'w-name rd-name', (r) => `${wideName(r.code, r.name, r.market)}${
+        hasIndustry() ? `<small>${esc(industryOf(r.code))}</small>` : ''}`),
       col('漲跌%', W.pct, 'w-num', (r) => widePct(r.chg)),
-      col('外資', W.oku, 'w-num', (r) => wideOku(r.fo)),
-      col('投信', W.oku, 'w-num', (r) => wideOku(r.tr)),
-      col('自營', W.oku, 'w-num', (r) => wideOku(r.de)),
+      col('外資', W.oku, 'w-num', (r) => rdOku(r.fo)),
+      col('投信', W.oku, 'w-num', (r) => rdOku(r.tr)),
+      col('自營', W.oku, 'w-num', (r) => rdOku(r.de)),
+      optional(col('← 賣　買 →', 'minmax(6rem, 1.4fr)', 'w-bars', (() => {
+        const max = Math.max(...list.flatMap((x) => [Math.abs(x.fo), Math.abs(x.tr), Math.abs(x.de)]), 1e-9);
+        return (r) => radarBars(r, max);
+      })())),
       col('三大法人', W.oku, 'w-num w-val',
-        (r) => wideOku(r.fo + r.tr + r.de)),
+        (r) => rdOku(r.fo + r.tr + r.de)),
       optional(col('佔成交值', W.share, 'w-num',
         (r) => wideShare(r.fo + r.tr + r.de, ranked.get(r.code)))),
-      col('力道', W.force, 'w-num', (r) => wideForce(r.force)),
+      // 力道 3 倍以上標琥珀色：外資今天的量是平常的三倍以上
+      col('力道', W.force, 'w-num', (r) => (r.force >= 3
+        ? `<b class="accent">${wideForce(r.force)}</b>` : wideForce(r.force))),
       ...(list.some((r) => r.run) ? [col('外資連續', W.note, 'w-num',
         (r) => (r.run
           ? `<em class="${trend(r.run)}">連${r.run > 0 ? '買' : '賣'} ${Math.abs(r.run)} 天</em>`
           : '—'))] : []),
       ...(list.some((r) => r.sum20 !== undefined)
         ? [col('近 20 日', W.oku, 'w-num',
-          (r) => (r.sum20 === undefined ? '—' : wideOku(r.sum20)))] : []),
+          (r) => (r.sum20 === undefined ? '—' : rdOku(r.sum20)))] : []),
     ],
   }));
 
@@ -4556,14 +4585,18 @@ async function renderRadar(view) {
       r.run || '', r.sum20 === undefined ? '' : r.sum20, r.close]));
 
   view.innerHTML = `
-    ${controls}
-    <section class="card funnel-card">
-      <h2>籌碼雷達 <small>${esc(state.date)} ${esc(scopeLabel())} · 命中 ${hit.length} 檔</small></h2>
+    <div class="rd-grid">
+    <aside class="card rd-panel funnel-card">
+      <h2>條件 <small>選幾組就取交集</small>${steps.length
+        ? '<button class="pill rd-clear" data-radar="*:">清除</button>' : ''}</h2>
+      <div class="rd-count"><div><span>全部</span><b class="num">${rows.length}</b></div>
+        <div><span>命中</span><b class="num accent">${hit.length}</b></div></div>
+      ${controls}
       ${steps.length ? `<ol class="funnel">
         <li><span>全部</span><b>${rows.length}</b></li>
         ${steps.map((s) => `<li><span>${esc(s.label)}</span><b>${s.n}</b></li>`).join('')}
       </ol>`
-      : `<p class="note funnel-empty">目前<b>一條條件都沒下</b>，所以這裡是這一天全部的 ${rows.length} 檔。
+      : `<p class="note funnel-empty">目前<b>一條條件都沒下</b>，所以命中的是這一天${esc(scopeLabel())}全部的 ${rows.length} 檔。
         八組條件各自預設「不限」，選幾組就是取它們的<b>交集</b>。</p>`}
       <details class="explain" data-fold="radar-tip" data-fold-first="0">
         <summary>漏斗與條件怎麼讀</summary>
@@ -4580,13 +4613,20 @@ async function renderRadar(view) {
       ${missing.length ? `<p class="note">${esc(state.date)} 少了這幾份衍生檔：
         ${esc(missing.join('、'))}。對應的條件會篩不到任何東西 —— 那是誠實的空集合，
         不是壞掉（資料起點附近算不出來的那幾天就會這樣）。</p>` : ''}
+    </aside>
+    <section class="card rd-list">
+      <h2>命中的股票 <small>依三大法人合計金額排序 · 億元 · ${esc(state.date)} · ${hit.length > RADAR_TOP
+        ? `命中 ${hit.length} 檔，取前 ${RADAR_TOP}` : `共 ${hit.length} 檔`}</small>${exportTools()}</h2>
+      ${(() => {
+        const body = radarList(sorted.slice(0, RADAR_TOP), ranked);
+        const html = typeof body === 'string' ? body : body.join('');
+        return html || `<p class="hint">${esc(`${state.date} 沒有任何一檔同時符合這幾條。把左邊的漏斗由下往上看，
+          最後一格掉到 0 的那一條就是最嚴的那一條。`)}</p>`;
+      })()}
+      <p class="note">桌面版中間那三段長條：上藍是外資、中紫是投信、下灰是自營，從中線往右是買超、往左是賣超，
+        長度對比這一頁最大的單一法人金額。力道＝外資今天買賣超對近 20 日平常量的倍數。</p>
     </section>
-    ${exportBar()}
-    ${listCard('命中的股票',
-      `依三大法人合計金額排序 · ${hit.length > RADAR_TOP ? `命中 ${hit.length} 檔，取前 ${RADAR_TOP}` : `共 ${hit.length} 檔`}`,
-      radarList(sorted.slice(0, RADAR_TOP), ranked),
-      `${state.date} 沒有任何一檔同時符合這幾條。把上面的漏斗由下往上看，
-       最後一格掉到 0 的那一條就是最嚴的那一條。`)}
+    </div>
     <details class="card explain" data-fold="radar">
       <summary><h2>這一頁在講什麼 <small>以及不能拿它講什麼</small></h2></summary>
       <p class="note">法人買賣超那三張各自是一張排行榜：「排行」問「誰買最多」、「連買連賣」問「誰買最久」、
@@ -7425,6 +7465,9 @@ function btStrip(view, routeView) {
     // 切換列後面緊接著的那排篩選（門檻、天數）跟切換列算同一列（桌面版並排），回測接在它們後面
     const tops = view.querySelectorAll(':scope > .family, :scope > .family__presets, :scope > .family__tip');
     let at = tops.length ? tops[tops.length - 1] : null;
+    // 頁面自己標了「回測接在我後面」（例如集保大戶的門檻＋期間那一列）就照它
+    const anchor = view.querySelector(':scope > .bt-anchor');
+    if (anchor) at = anchor;
     if (at && at.classList.contains('family') && at.nextElementSibling
       && at.nextElementSibling.classList.contains('controls')) at = at.nextElementSibling;
     if (at) at.insertAdjacentHTML('afterend', html);
@@ -7504,6 +7547,13 @@ function setExport(name, header, rows) {
  * 排好了（排行頁的清單是 paint() 之後才進去的），依 state.csv 決定要不要畫，
  * 第一次進頁面就會少一顆。按下去沒東西可匯出時由事件那邊講話。
  */
+/** 跟 exportBar 同一組按鈕（同 id，事件是委派的），但做成一段行內的 span，放進卡片標題列 */
+const exportTools = () => `<span class="tools pk-tools">
+  <button class="linky" id="export-csv">下載 CSV</button>
+  <button class="linky" id="share-link">複製分享連結</button>
+  <span class="tools-said" id="tools-said"></span>
+</span>`;
+
 const exportBar = () => `<div class="controls tools">
   <button class="linky" id="export-csv">⤓ 下載 CSV</button>
   <button class="linky" id="share-link">🔗 複製分享連結</button>
@@ -7875,7 +7925,10 @@ function bindGlobalControls() {
     }
     if (pill.dataset.radar) {
       const [key, value] = pill.dataset.radar.split(':');
-      state.radar = { ...state.radar, [key]: value };
+      // 「清除」：七組條件回到不限，門檻（它是參數不是條件）留著
+      state.radar = key === '*'
+        ? Object.fromEntries(RADAR_CONDS.map((c) => [c.key, c.key === 'min' ? state.radar.min : '']))
+        : { ...state.radar, [key]: value };
       try {
         localStorage.setItem(RADAR_KEY, JSON.stringify(state.radar));
       } catch (err) {

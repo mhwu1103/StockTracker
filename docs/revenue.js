@@ -138,6 +138,41 @@ function revRow(r, B) {
   </a>`;
 }
 
+// 桌面（≥1024，跟 style.css 同一個斷點）：速報畫成一張表，手機照舊用 revRow
+const WIDE = window.matchMedia('(min-width: 1024px)');
+
+const revTags = (r) => [
+  r.hiAll ? '<span class="rv-tag">2019 起新高</span>' : r.hi ? '<span class="rv-tag">12 個月新高</span>' : '',
+  r.nh ? '<span class="rv-tag rv-tag--px">股價 60 日新高</span>' : '',
+  r.low ? '<span class="rv-tag rv-tag--low" title="去年同月營收不到它前 12 個月平均的三成、或不到 1,000 萬，年增率是小分母灌大的">低基期</span>' : '',
+].filter(Boolean).join('');
+
+const REV_HEAD = (B) => `<div class="rv-tr rv-th">
+  <span>名稱</span><span>標籤</span><span class="rv-n">營收</span><span class="rv-n">月增</span>
+  <span class="rv-n">連續年增</span><span>年增</span>
+  <span class="rv-n">${B.known ? '公布後股價' : `${md(B.deadline)} 起股價`}</span></div>`;
+
+// 年增長條的長度對比這一批最大的年增（低基期的不算進最大值，免得一家灌大的把其他全壓扁）
+function revTr(r, B, max) {
+  const w = r.yoy > 0 && max > 0 ? Math.min(100, (r.yoy / max) * 100) : 0;
+  const base = r.pub ? `${md(r.pub)} 公布` : `${md(B.deadline)} 起算`;
+  return `<a class="rv-tr${r.low ? ' rv-tr--low' : ''}" href="index.html#/stock/${esc(r.c)}">
+    <span class="rv-name"><b>${esc(r.n || r.c)}</b> <i>${esc(r.c)}</i>
+      <small>${esc(r.ind || '')}${r.subs && r.subs.length ? ` · ${esc(subName(r.subs[0]))}` : ''}</small></span>
+    <span class="rv-tags">${revTags(r)}</span>
+    <span class="rv-n">${fmt(r.rev)}</span>
+    <span class="rv-n ${dir(r.mom)}">${pct(r.mom)}</span>
+    <span class="rv-n">${r.run >= 1 ? r.run : '—'}</span>
+    <span class="rv-yoy"><span class="rv-bar"><i class="${r.yoy < 0 ? 'down' : 'up'}" style="width:${w.toFixed(1)}%"></i></span><b class="${dir(r.yoy)}">${pct(r.yoy)}</b></span>
+    <span class="rv-n" title="${base}"><b class="${dir(r.react)}">${pct(r.react, 1)}</b></span>
+  </a>`;
+}
+
+function revTable(rows, B) {
+  const max = Math.max(0, ...rows.filter((r) => !r.low && r.yoy !== null && r.yoy !== undefined).map((r) => r.yoy));
+  return `<div class="rv-table">${REV_HEAD(B)}${more(rows, (r) => revTr(r, B, max), '沒有符合的公司。')}</div>`;
+}
+
 // 建設公司完工交屋才一次認列營收，沒交屋的月份幾乎是零：年增率動輒幾千幾萬 %、「新高」只是交屋的時間點。
 // 跟其他產業擺在一起會霸佔年增排序與新高清單，所以速報分開放，統計數字也不算它們。
 const LUMPY = '建材營造';
@@ -186,33 +221,43 @@ function flashView() {
   const main = B.rows.filter((r) => !isLumpy(r));
   const lumpy = B.rows.filter(isLumpy).sort((a, b) => b.rev - a.rev);
   const hi = main.filter((r) => r.hi).length;
-  const both = main.filter((r) => r.hi && r.nh).length;
+  const bothRows = main.filter((r) => r.hi && r.nh);
+  const both = bothRows.length;
   const yoyMed = median(main.map((r) => r.yoy));
   const up = main.filter((r) => r.yoy > 0).length;
+  const upShare = Math.round((up / Math.max(1, main.length)) * 100);
   const today = state.data.today;
   const fresh = today ? B.rows.filter((r) => r.pub === today).length : 0;
   const R = state.data.rules;
   const pending = state.month === 0 ? B.prevCount - B.count : 0;   // 過去的月份早就報齊，差的是下市或停報
-  return `<section class="card">
-    <div class="controls">${monthPills()}</div>
-    <div class="stat-grid">
-      <div class="stat"><b>${B.count}</b><span>已公布${pending > 0 ? `（上月 ${B.prevCount} 家，還差約 ${pending}）` : ''}</span></div>
-      <div class="stat"><b class="${dir(yoyMed)}">${pct(yoyMed, 1)}</b><span>年增中位數 · ${Math.round((up / Math.max(1, main.length)) * 100)}% 年增為正</span></div>
-      <div class="stat"><b>${hi}</b><span>創 12 個月新高</span></div>
-      <div class="stat"><b>${both}</b><span>營收＋股價都新高</span></div>
-    </div>
-    <p class="note">${fresh ? `${md(today)} 新公布 ${fresh} 家。` : ''}年增中位數與新高家數不含${LUMPY}（${lumpy.length} 家，放在最下面）。</p>
+  const done = B.prevCount ? Math.min(100, (B.count / B.prevCount) * 100) : null;
+  // 一句話裡點名的：營收與股價都新高的，依公布後股價排前兩家
+  const lead = [...bothRows].filter((r) => r.react !== null && r.react !== undefined)
+    .sort((a, b) => b.react - a.react).slice(0, 2);
+  const say = `${ym(B.m)}營收${pending > 0 ? `已公布 ${fmt(B.count, 0)} 家、還差約 ${pending} 家` : '已公布完'}：
+    <b class="up">${upShare}%</b> 年增為正、中位數 <b class="${dir(yoyMed)}">${pct(yoyMed, 1)}</b>，
+    <b class="rv-amber">${hi} 家</b>創 12 個月新高。${both ? `其中 ${both} 家股價同時創 60 日新高${lead.length
+      ? `——${lead.map((r) => `<b>${esc(r.n || r.c)}</b>${B.known ? '公布後' : '期限起'}<span class="${dir(r.react)}">${pct(r.react, 1)}</span>`).join('、')}` : ''}。` : ''}`;
+  const tile = (label, big, sub, cls = '') => `<div class="rv-tile"><span>${label}</span><b class="${cls}">${big}</b>${sub ? `<small>${sub}</small>` : ''}</div>`;
+  const list = WIDE.matches ? revTable(rows, B) : more(rows, (r) => revRow(r, B), '沒有符合的公司。');
+  return `<section class="card rv-tiles">
+    ${tile('已公布', `${fmt(B.count, 0)} <u>家</u>`, `${pending > 0 ? `上月 ${fmt(B.prevCount, 0)} 家，還差約 ${pending}` : `上月 ${fmt(B.prevCount, 0)} 家`}${fresh ? ` · ${md(today)} 新增 ${fresh}` : ''}`)}
+    ${tile('年增中位數', pct(yoyMed, 1), `${upShare}% 年增為正`, dir(yoyMed))}
+    ${tile('創 12 個月新高', `${hi} <u>家</u>`, '', 'rv-amber')}
+    ${tile('營收＋股價都新高', `${both} <u>家</u>`, '股價 60 日新高', 'up')}
   </section>
+  <div class="rv-grid">
+  <div class="rv-main">
   <section class="card">
-    <h2>${ym(B.m)}營收 <small>${rows.length} 家</small></h2>
-    <div class="controls">${pills('filter', FILTERS, state.filter)}</div>
-    <div class="controls">${pills('sort', SORTS, state.sort)}</div>
-    <details class="explain" data-fold="rev-month"><summary>欄位與標籤怎麼讀</summary>
-      <p class="note">右邊大字是年增率；下面是${B.known ? '公布後' : `申報期限 ${md(B.deadline)} 起`}到 ${md(B.end)} 收盤的股價漲跌（還原除權息）${state.month ? '——過去的月份算到下一次營收申報期限為止，數字固定不再變' : ''}。
-      「低基期」是去年同月營收不到它前 12 個月平均的 ${Math.round((R.lowBase || 0.3) * 100)}%、或不到 1,000 萬，依年增排時放在最後。
-      「12 個月新高」比前 ${R.hiPrev} 個月都高；「2019 起新高」比 ${esc(R.since)} 以來每個月都高（前面至少 ${R.allMin} 個月）。</p></details>
+    <h2 class="rv-h">${ym(B.m)}營收 <small>${rows.length} 家 · 億元</small>${pills('filter', FILTERS, state.filter)}</h2>
+    <div class="controls rv-sort"><span class="rv-lab">排序</span>${pills('sort', SORTS, state.sort)}</div>
     ${B.known < B.count ? `<p class="note">${B.count - B.known} 家在本站開始記公布日之前就已公布，股價漲跌從申報期限（${md(B.deadline)}）算起。</p>` : ''}
-    ${more(rows, (r) => revRow(r, B), '沒有符合的公司。')}
+    ${list}
+    <details class="explain" data-fold="rev-month"><summary>欄位與標籤怎麼讀</summary>
+      <p class="note">年增是主數字；公布後股價是${B.known ? '公布後' : `申報期限 ${md(B.deadline)} 起`}到 ${md(B.end)} 收盤的漲跌（還原除權息）${state.month ? '——過去的月份算到下一次營收申報期限為止，數字固定不再變' : ''}。
+      「低基期」是去年同月營收不到它前 12 個月平均的 ${Math.round((R.lowBase || 0.3) * 100)}%、或不到 1,000 萬，依年增排時放在最後${WIDE.matches ? '、整列變淡' : ''}。
+      「12 個月新高」比前 ${R.hiPrev} 個月都高；「2019 起新高」比 ${esc(R.since)} 以來每個月都高（前面至少 ${R.allMin} 個月）。
+      ${WIDE.matches ? '年增長條的長度對比這一批最大的年增（低基期的不算進最大值）。' : ''}</p></details>
   </section>
   ${lumpy.length ? `<section class="card">
     <details class="rev-lumpy">
@@ -221,7 +266,22 @@ function flashView() {
         「新高」反映的是交屋的時間點，不是生意變好——這裡只看這個月入帳多少，不跟其他產業一起排。</p>
       ${lumpy.map((r) => revRow(r, B)).join('')}
     </details>
-  </section>` : ''}`;
+  </section>` : ''}
+  </div>
+  <aside class="rv-side">
+    <section class="card rv-prog">
+      <h2>公布進度 ${fresh ? `<small>${md(today)} 新增 ${fresh} 家</small>` : ''}</h2>
+      <b class="rv-prog__big">${done === null ? '—' : `${done.toFixed(1)}%`}</b>
+      <span class="rv-prog__bar"><i style="width:${(done || 0).toFixed(1)}%"></i></span>
+      <p class="note">${fmt(B.count, 0)} / 上月 ${fmt(B.prevCount, 0)} 家 · 申報期限 ${md(B.deadline)}${state.month ? ' · 過去的月份早已報齊，差的是下市或停報' : ''}</p>
+    </section>
+    <section class="card rv-say">
+      <h2>一句話</h2>
+      <p class="rv-say__text">${say}</p>
+      <p class="note">年增中位數與新高家數不含${LUMPY}（${lumpy.length} 家，放在最下面：交屋才認列，年增常跳到幾千 %）。</p>
+    </section>
+  </aside>
+  </div>`;
 }
 
 function groupView() {
@@ -229,7 +289,6 @@ function groupView() {
   const gs = [...B.groups].sort((a, b) => (b.hi / b.got) - (a.hi / a.got) || (b.yoy ?? -1e9) - (a.yoy ?? -1e9));
   const S = state.data.subs;
   return `<section class="card">
-    <div class="controls">${monthPills()}</div>
     <h2>族群 <small>${gs.length} 個子族群 · 依創新高的比例排</small></h2>
     <p class="note">同一族裡，一家營收亮眼、股價先動，另外幾家常被拿來比。每一列是子族群裡<b>已公布</b>的家數、
       年增中位數與創 12 個月新高的家數；點開看成員。公布後漲跌是中位數。</p>
@@ -257,7 +316,6 @@ function watchView() {
   const got = codes.filter((c) => by.has(c)).map((c) => by.get(c));
   const wait = codes.filter((c) => !by.has(c));
   return `<section class="card">
-    <div class="controls">${monthPills()}</div>
     <h2>自選股 <small>${codes.length} 檔 · 已公布 ${got.length}</small></h2>
     ${codes.length
       ? `${got.map((r) => revRow(r, B)).join('')}
@@ -417,7 +475,9 @@ function eventsView() {
 // --------------------------------------------------------------------------
 function render() {
   const d = state.data;
-  const head = `<section class="card"><div class="controls cyc-tabs">${pills('tab', TABS, state.tab)}</div></section>`;
+  // 分頁與月份同一列（桌面左右兩端、手機上下兩排）；公告不分月份，不放月份
+  const head = `<div class="rv-top"><div class="controls cyc-tabs">${pills('tab', TABS, state.tab)}</div>${
+    state.tab === 'events' ? '' : monthPills()}</div>`;
   if (state.tab === 'events') {
     if (events === undefined) loadEvents().then(render);
     if (events) $('#meta').textContent = `公告 · 收盤 ${events.asof}`;
@@ -444,6 +504,8 @@ function render() {
 }
 
 function bind() {
+  // 跨過桌面斷點就重畫（表格 ↔ 手機列）
+  WIDE.addEventListener('change', () => { if (state.data) render(); });
   $('#view').addEventListener('change', (ev) => {
     if (!ev.target.matches('.rev-month')) return;
     state.month = Number(ev.target.value);
