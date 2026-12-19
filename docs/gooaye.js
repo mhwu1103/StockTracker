@@ -29,6 +29,7 @@ const VERDICT = {
 };
 
 const PAGE = 20;
+const DRIFT_FIRST = 8;     // 營收創高那張表第一屏列幾檔
 const DRIFT_DAYS = 20;     // 營收創高後的漂移，回測持有 20 個交易日（build_gooaye.py 的 DRIFT_DAYS）
 const KEY_TAB = 'stocktracker.gooayetab';
 const KEY_RSI = 'stocktracker.gooayersi';
@@ -37,7 +38,7 @@ const RSI_OPTS = [
   { value: 'hot', label: 'RSI ≥ 70' },
 ];
 
-const state = { data: null, tab: 'today', rsi: 'all', more: {}, q: '', stocks: undefined };   // stocks：undefined 還沒載、null 載不到
+const state = { data: null, tab: 'today', rsi: 'all', more: {}, q: '', stocks: undefined, open: new Set() };   // open：展開的清單   // stocks：undefined 還沒載、null 載不到
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -95,18 +96,106 @@ function stockLink(r, extra) {
 }
 
 // keep：只留符合的列（篩選是在前端做的，後端這一份沒有截）；extra：規則說明底下再放的東西
+// 「今天」分頁的主清單之外都畫成一小塊：標題、回測一句話、前三檔，整份清單收在摺疊裡（點開跟原本一樣一列一檔）
 function listCard(key, { title, small, ruleKey, avoid = false, row, empty, keep, extra = '' }) {
   const L0 = state.data.lists[key];
   const L = keep ? { n: L0.rows.filter(keep).length, rows: L0.rows.filter(keep) } : L0;
   const R = rule(ruleKey);
   const shown = L.rows.slice(0, PAGE * (state.more[key] || 1));
   const rest = L.rows.length - shown.length;
-  return `<section class="card gy-list ${avoid ? 'gy-list--avoid' : ''}" id="list-${key}">
-    <h2>${title} <small>${L.n} 檔${keep ? `（共 ${L0.n}）` : ''}${L.n > L.rows.length ? `，列前 ${L.rows.length}` : ''}${small ? ` · ${small}` : ''}</small></h2>
-    ${R ? `<p class="gy-why">${verdictTag(R.verdict)}<span>他說「<b>${esc(R.rule)}</b>」${R.verdict === 'no' ? '，資料說不是' : ''}：${esc(R.stat)}</span></p>` : ''}
+  const peek = L.rows.slice(0, 3).map((r) => {
+    const x = row(r);
+    return `<a class="gy2-chip" href="index.html#/stock/${esc(r.c)}"><b>${esc(r.n || r.c)}</b><span class="${x.cls || ''}">${x.main}</span></a>`;
+  }).join('');
+  return `<div class="gy2-mini ${avoid ? 'is-avoid' : ''}" id="list-${key}">
+    <div class="gy2-mini__head"><h3>${title} <span class="num">${L.n}</span> <small>檔${keep ? `（共 ${L0.n}）` : ''}${L.n > L.rows.length ? `，列前 ${L.rows.length}` : ''}${small ? ` · ${small}` : ''}</small></h3>
+      ${R ? verdictTag(R.verdict) : ''}</div>
+    ${R ? `<p class="gy2-mini__why">他說「<b>${esc(R.rule)}</b>」${R.verdict === 'no' ? '，資料說不是' : ''}：${esc(R.stat)}</p>` : ''}
     ${extra}
-    ${shown.length ? shown.map((r) => stockLink(r, row(r))).join('') : `<p class="hint">${empty}</p>`}
-    ${rest > 0 ? `<button class="cyc-morebtn" data-more="${key}">再列 ${Math.min(PAGE, rest)} 檔（還有 ${rest}）</button>` : ''}
+    ${L.rows.length ? `<div class="gy2-chips">${peek}</div>
+    <details class="gy2-fold" data-open="${key}" ${state.open.has(key) ? 'open' : ''}>
+      <summary>整份清單（${L.rows.length} 檔）</summary>
+      ${shown.map((r) => stockLink(r, row(r))).join('')}
+      ${rest > 0 ? `<button class="cyc-morebtn" data-more="${key}">再列 ${Math.min(PAGE, rest)} 檔（還有 ${rest}）</button>` : ''}
+    </details>` : `<p class="hint gy2-empty">${empty}</p>`}
+  </div>`;
+}
+
+/** 營收創新高之後：最強的一份，畫成表（營收年增、連續創高、RSI、公布後） */
+function driftCard({ pending, hot, cut, keep }) {
+  const L0 = state.data.lists.drift;
+  const rows = keep ? L0.rows.filter(keep) : L0.rows;
+  const R = rule('drift');
+  // 第一屏只列 8 檔（跟左邊的大盤卡一樣高），「再列」一次加 20 檔
+  const shown = rows.slice(0, DRIFT_FIRST + PAGE * ((state.more.drift || 1) - 1));
+  const rest = rows.length - shown.length;
+  const rsiBar = (v) => (v === null || v === undefined ? '<span class="gy2-na">—</span>'
+    : `<span class="gy2-rsi"><span class="gy2-rsi__bar"><i style="width:${Math.min(100, Math.max(0, v))}%" class="${v >= cut ? 'is-hot' : ''}"></i><em style="left:${cut}%"></em></span><b class="num">${v}</b></span>`);
+  const body = shown.map((r) => `<tr>
+      <th><a href="index.html#/stock/${esc(r.c)}"><span class="gy2-code num">${esc(r.c)}</span> <b>${esc(r.n || r.c)}</b></a><small>${esc(r.m)} 營收${r.ind ? ` · ${esc(r.ind)}` : ''}</small></th>
+      <td class="num up">${pct(r.yoy)}</td>
+      <td class="num">${r.streak} <i class="gy2-unit">個月</i></td>
+      <td>${rsiBar(r.rsi)}</td>
+      <td class="num ${r.day === null ? '' : dir(r.r)}">${r.day === null ? '公布中' : pct(r.r, 1)}<small>${r.day === null ? '' : `第 ${r.day} 天`}</small></td>
+    </tr>`).join('');
+  return `<section class="card gy2-drift" id="list-drift">
+    <div class="gy2-cardhead"><h2>營收創新高之後 <small>${rows.length} 檔${keep ? `（共 ${L0.n}）` : ''} · ${pending ? '公布期間，回測從 11 日開盤才算' : `公布後 ${DRIFT_DAYS} 個交易日內`} · 依連續創高月數</small></h2>
+      ${R ? verdictTag(R.verdict) : ''}</div>
+    ${R ? `<p class="gy2-lede">他說「<b>${esc(R.rule)}</b>」${R.verdict === 'no' ? '，資料說不是' : ''}：${esc(R.stat)}</p>` : ''}
+    ${rsiControls(pending)}
+    ${shown.length ? `<div class="tbl-wrap"><table class="tbl gy2-tbl">
+      <thead><tr><th>股票</th><th>營收年增</th><th>連續創高</th><th>RSI（線在 ${cut}）</th><th>公布後</th></tr></thead>
+      <tbody>${body}</tbody></table></div>`
+    : `<p class="hint">${hot ? `營收創新高的公司裡，沒有 RSI ≥ ${cut} 的。` : '這個月的營收還沒有創新高又年增 20% 以上的公司，或 20 天已經走完。'}</p>`}
+    ${rest > 0 ? `<button class="cyc-morebtn" data-more="drift">再列 ${Math.min(PAGE, rest)} 檔（還有 ${rest}）</button>` : ''}
+  </section>`;
+}
+
+/** 「今天」最上面左邊：照他的季線規則，大盤現在能不能做多，加小圖與三格 */
+function heroCard(t) {
+  if (!t) return '<section class="card gy2-hero"><p class="hint">加權指數的資料不足（taiex.json 至少要 70 天）。</p></section>';
+  const s = t.series;
+  const d60 = (t.c / t.ma60 - 1) * 100;
+  const d240 = t.ma240 ? (t.c / t.ma240 - 1) * 100 : null;
+  return `<section class="card gy2-hero ${t.hold ? 'is-hold' : 'is-out'}">
+    <span class="gy2-hero__lab">大盤 · 照他的季線規則 · ${esc(t.d)}</span>
+    <b class="gy2-hero__big">${t.hold ? '可以做多' : '不做多'}</b>
+    <p class="gy2-hero__say">收盤跌破季線就出場，季線上揚而且站回才進場。${t.since ? `${esc(t.since)} 起${t.hold ? '站回' : '跌破'}。` : ''}</p>
+    <div class="gy2-hero__chart">${lineChart(s.d, [{ v: s.c, cls: 'cyc-line--mkt', label: '加權指數' }, { v: s.ma60, cls: 'gy-line--ma60', label: '季線' },
+      { v: s.ma240, cls: 'gy-line--ma240', label: '年線' }], { height: 250 })}</div>
+    <div class="gy2-cells">
+      <div><span>距季線</span><b class="num ${dir(d60)}">${pct(d60, 1)}</b></div>
+      <div><span>季線方向</span><b class="${t.ma60_up ? 'up' : 'down'}">${t.ma60_up ? '往上' : '往下'}</b></div>
+      <div><span>距年線</span><b class="num ${dir(d240)}">${pct(d240, 1)}</b></div>
+    </div>
+  </section>`;
+}
+
+/** 「今天」右下：大盤那幾條規則各一句，加融資、維持率、VIX 三格；細節在「大盤」分頁 */
+function marketRulesCard() {
+  const M = state.data.market;
+  const t = M.taiex;
+  const vix = M.macro?.vix;
+  const m = M.margin;
+  const d240 = t && t.ma240 ? (t.c / t.ma240 - 1) * 100 : null;
+  const now = {
+    ma60: t ? (t.hold ? '現在在季線上。' : '現在在季線下。') : '',
+    ma240: d240 === null ? '' : d240 < 0 ? '現在就在年線下。' : '現在在年線上。',
+    vix: vix ? (vix.v >= 30 ? '現在就在 30 以上。' : `現在 ${fmt(vix.v, 1)}，沒有觸發。`) : '',
+    black: '',
+  };
+  const items = ['ma60', 'ma240', 'black', 'vix'].map(rule).filter(Boolean).map((r) => `<li>
+      <div class="gy2-rule__head"><b>${esc(r.rule)}</b>${verdictTag(r.verdict)}</div>
+      <span>${esc(r.stat)}${now[r.k] ? `。<em>${now[r.k]}</em>` : ''}</span></li>`).join('');
+  const cells = [
+    m ? `<div><span>融資餘額</span><b class="num">${fmt(m.amt, 0)} <small>億</small></b><small class="${dir(m.chg20)}">20 日 ${pct(m.chg20, 1)}</small></div>` : '',
+    m ? `<div><span>維持率</span><b class="num ${m.mt < 150 ? 'down' : ''}">${fmt(m.mt, 1)}%</b><small>130% 附近開始追繳</small></div>` : '',
+    vix ? `<div><span>VIX（${esc(vix.d.slice(5))}）</span><b class="num ${vix.v >= 30 ? 'up' : ''}">${fmt(vix.v, 1)}</b><small>觸發線 30</small></div>` : '',
+  ].join('');
+  return `<section class="card gy2-mkt">
+    <h2>大盤的幾條 <small>加權指數 2000 年起 · 細節在「大盤」分頁</small></h2>
+    <ul class="gy2-rules">${items}</ul>
+    ${cells ? `<div class="gy2-cells gy2-cells--foot">${cells}</div>` : ''}
   </section>`;
 }
 
@@ -129,23 +218,26 @@ function mark(ok) {
   return ok ? '<i class="gy-mark gy-mark--ok">✓</i>' : '<i class="gy-mark gy-mark--no">✗</i>';
 }
 
-function checkCard() {
-  const form = `<div class="gy-ask">
-      <input id="gy-q" type="search" inputmode="search" placeholder="代號或名稱，例如 2330、聯發科" value="${esc(state.q)}">
+function askForm() {
+  return `<div class="gy-ask gy2-ask">
+      <input id="gy-q" type="search" inputmode="search" placeholder="用他的流程看一檔：代號或名稱，例如 2330" value="${esc(state.q)}">
       <button class="pill active" data-ask="1">看這檔</button>
     </div>`;
-  let body = '';
-  if (state.q) {
-    if (state.stocks === undefined) body = '<p class="hint">載入中…</p>';
-    else if (state.stocks === null) body = '<p class="hint">個股檢核資料載不到（gooaye_stocks.json）。</p>';
-    else {
-      const f = findStock(state.q);
-      body = f ? checkList(f[0], f[1]) : `<p class="hint">找不到「${esc(state.q)}」：只收上市櫃普通股。</p>`;
-    }
+}
+
+/** 七步判斷的結果：有查才畫（查詢框在最上面一列） */
+function checkCard() {
+  if (!state.q) return '';
+  let body;
+  if (state.stocks === undefined) body = '<p class="hint">載入中…</p>';
+  else if (state.stocks === null) body = '<p class="hint">個股檢核資料載不到（gooaye_stocks.json）。</p>';
+  else {
+    const f = findStock(state.q);
+    body = f ? checkList(f[0], f[1]) : `<p class="hint">找不到「${esc(state.q)}」：只收上市櫃普通股。</p>`;
   }
-  return `<section class="card" id="ask">
+  return `<section class="card gy2-ask-card" id="ask">
     <h2>用他的流程看一檔 <small>七步判斷，資料能回答的直接打勾</small></h2>
-    ${form}${body}
+    ${body}
   </section>`;
 }
 
@@ -184,23 +276,8 @@ function todayView() {
   const pending = drift.length && drift.every((r) => r.day === null);
   const cut = state.data.rsiFilter?.cut ?? 70;
   const hot = state.rsi === 'hot' && state.data.rsiFilter;
-  return [
-    checkCard(),
-    listCard('drift', {
-      title: '營收創新高之後',
-      small: pending ? '公布期間，回測從 11 日開盤才算' : `公布後 ${DRIFT_DAYS} 個交易日內`,
-      ruleKey: 'drift',
-      extra: rsiControls(pending),
-      keep: hot ? (r) => r.rsi !== null && r.rsi !== undefined && r.rsi >= cut : null,
-      row: (r) => ({
-        main: r.day === null ? `YoY ${pct(r.yoy)}` : pct(r.r, 1),
-        cls: r.day === null ? '' : dir(r.r),
-        foot: r.day === null ? '公布中' : `第 ${r.day} 天`,
-        sub: `${esc(r.m)} 營收 YoY ${pct(r.yoy)}，連 ${r.streak} 個月創新高`
-          + (r.rsi === null || r.rsi === undefined ? '' : ` · RSI ${r.rsi}${r.day === null ? '（今天）' : ''}`),
-      }),
-      empty: hot ? `營收創新高的公司裡，沒有 RSI ≥ ${cut} 的。` : '這個月的營收還沒有創新高又年增 20% 以上的公司，或 20 天已經走完。',
-    }),
+  const keep = hot ? (r) => r.rsi !== null && r.rsi !== undefined && r.rsi >= cut : null;
+  const others = [
     listCard('accel', {
       title: '股價創 12 個月新高＋營收加速',
       ruleKey: 'accel',
@@ -224,7 +301,7 @@ function todayView() {
       }),
       empty: '最近 5 天沒有整理多季後的突破。',
     }),
-    `<h3 class="gy-sec">要避開的</h3>`,
+    `<h3 class="gy-sec gy2-sec">要避開的</h3>`,
     listCard('hotbreak', {
       title: '強勢股剛跌破季線',
       small: '最近 5 個交易日',
@@ -258,6 +335,15 @@ function todayView() {
       empty: '最新一個月沒有 YoY >30% 但營收離高點還遠的公司。',
     }),
   ].join('');
+  return `${checkCard()}<div class="gy2-grid">
+    ${heroCard(state.data.market.taiex)}
+    ${driftCard({ pending, hot, cut, keep })}
+    <section class="card gy2-others">
+      <h2>其他清單 <small>每一條都先講他說了什麼、資料怎麼說 · 點股票到個股頁</small></h2>
+      ${others}
+    </section>
+    ${marketRulesCard()}
+  </div>`;
 }
 
 
@@ -399,7 +485,7 @@ function rulesView() {
 function render() {
   const d = state.data;
   $('#meta').textContent = `資料 ${d.d} · ${d.rules.length} 條規則回測過`;
-  const head = `<section class="card"><div class="controls cyc-tabs">${pills('tab', TABS, state.tab)}</div></section>`;
+  const head = `<div class="gy2-bar"><div class="controls cyc-tabs">${pills('tab', TABS, state.tab)}</div>${state.tab === 'today' ? askForm() : ''}</div>`;
   let body;
   if (state.tab === 'market') body = taiexCard(d.market.taiex) + marginCard(d.market.margin) + macroCard(d.market.macro);
   else if (state.tab === 'rules') body = rulesView();
@@ -430,6 +516,12 @@ function bind() {
     }
     render();
   });
+  // 展開的清單記住，按「再列」重畫時不會收起來
+  $('#view').addEventListener('toggle', (ev) => {
+    const k = ev.target.dataset?.open;
+    if (!k) return;
+    if (ev.target.open) state.open.add(k); else state.open.delete(k);
+  }, true);
   $('#view').addEventListener('keydown', (ev) => {
     if (ev.key !== 'Enter' || ev.target.id !== 'gy-q') return;
     state.q = ev.target.value.trim();
