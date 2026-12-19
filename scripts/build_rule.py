@@ -29,6 +29,14 @@ close/ 只從 2026-03-16 開始存，不夠 240 天。更早的那一段用 dail
 在還沒走滿 `TRUST_DAYS` 天之前一律回 null：「有資料的那 3 天都站上」不等於
 「剛站上 3 天」，後者才是短線要的訊號（與 build_history.py 的 MA_TRUST_DAYS 同義）。
 
+## 還原除權息（2026-12 起）
+
+均線是拿今天的收盤去比過去 N 天的平均。除息那天股價少掉一塊股息，原始價的均線卻還是除息前的
+價位，殖利率高的股票會在除息日「假性跌破」月線、季線。所以序列一律換算成今天的價位基準：
+碰到除權息日（exright/ 的參考價 ÷ 前收盤），把之前存著的收盤全部乘上那個因子。分割、減資
+不在除權息表裡，跟 gooaye.Prices 同一套規則：還原後單日還差超過 ±20%（漲跌停是 10%）就當成
+這類事件一併還原。均線因此會跟看盤軟體「不還原」的數字不同，比較的基準才是對的。
+
 ## 外資連買
 
 短線的進場條件之一。直接讀 build_institutions.py 算好的 insti/streak/，
@@ -153,11 +161,24 @@ def gaps(days: list, trading: list) -> set:
     return out
 
 
-def track(days: list, broken: set) -> dict:
+def load_factors() -> dict:
+    """日期 -> {代號: 參考價 ÷ 前收盤}，exright/ 每年一個檔。"""
+    out = {}
+    for path in sorted((twse.DATA_DIR / "exright").glob("*.json")):
+        for code, events in twse.read_json(path).items():
+            for date_iso, factor in events:
+                day = out.setdefault(date_iso, {})
+                day[code] = day.get(code, 1.0) * factor
+    return out
+
+
+def track(days: list, broken: set, factors: dict | None = None) -> dict:
     """逐日推進每一檔，回傳最後一天的 {代號: (收, 昨收, 各均線, 各連續天數)}。
 
     只有最後一天有交易的才會出現在結果裡。broken 裡的日子整個市場從頭算。
+    均線用還原除權息的序列（換算成今天的價位，見模組說明）；昨收也是還原過的，漲跌才對得上參考價。
     """
+    factors = factors or {}
     state = {}       # code -> {"seq", "closes", "runs"}
     last = {}
     for seq, (date_iso, closes) in enumerate(days):
@@ -172,6 +193,12 @@ def track(days: list, broken: set) -> dict:
                       "runs": {w: None for w in STREAK_WINDOWS}}
                 state[code] = st
             prev = st["closes"][-1] if st["closes"] else None
+            f = factors.get(date_iso, {}).get(code, 1.0)
+            if prev and not 0.8 < close / (prev * f) < 1.25:
+                f = close / prev          # 分割、減資這類不在除權息表裡的：整段一起換算
+            if prev and f != 1.0:
+                st["closes"] = deque((p * f for p in st["closes"]), maxlen=max(WINDOWS))
+                prev *= f
             st["seq"] = seq
             st["closes"].append(close)
 
@@ -213,7 +240,7 @@ def main() -> int:
     _, names = structure.load_industry()
     fo = foreign_streak(date_iso)
     rows = {}
-    for code, (close, prev, ma, runs) in sorted(track(days, broken).items()):
+    for code, (close, prev, ma, runs) in sorted(track(days, broken, load_factors()).items()):
         stack = [ma.get(w) for w in (5, 10, 20, 60)]
         bull = None if None in stack else int(all(a > b for a, b in zip(stack, stack[1:])))
         name = structure.name_of(code, names)
