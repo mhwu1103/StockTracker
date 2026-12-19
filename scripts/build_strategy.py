@@ -43,6 +43,13 @@ LIVE_FROM_C = "2026-11-16"      # 策略 C（處置期間）
 LIVE_FROM_CAND = "2026-11-16"   # 候選版（創 250 日新高＋營收創高）。要起點前 250 個交易日的資料，
                                 # 網站只留 730 天，大約 2027-11 起算不出來——到那之前要決定採不採用
 YEAR = 250
+# 接著算（實盤帳第二步）。網站資料只留約兩年，實盤起點前面要有 WARM 個交易日訊號才算得出來
+# （候選版要 250 日新高、流動池要 20 日），所以起點往前不到 WARM 天時改成從帳本存的狀態接著算。
+# 狀態每天存「SNAP_LAG 個交易日前收盤」那一份：離今天夠遠，盤後補資料、修正不會動到它；又夠近，
+# 那時的持股進場日一定還在資料裡（三套都抱不到 40 天）。
+WARM = 260
+FORCE_RESUME = os.environ.get("STRATEGY_FORCE_RESUME") == "1"   # 只給測試：資料夠也從帳本接著算，對照整段重算
+SNAP_LAG = 40
 OUT = os.path.join(SITE, "strategy.json")
 LEDGER = os.path.join(SITE, "strategy_ledger.json")
 TPE = timezone(timedelta(hours=8))
@@ -188,17 +195,21 @@ def avg_volume(dates: list, days: int = 20) -> dict:
     return {c: round(tot[c] / cnt[c]) for c in tot if cnt[c]}
 
 
-def update_ledger(accounts: dict) -> list:
+def load_ledger() -> dict:
+    try:
+        with open(LEDGER, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {"v": 1, "accounts": {}}
+
+
+def update_ledger(accounts: dict, snaps: dict | None = None) -> list:
     """把每個帳的已出場交易與每日淨值併進 strategy_ledger.json（只增不改）。回傳對不上的地方。
 
     accounts：帳名 -> 頁面用的 live dict（track() 的第一個回傳值）。已經記下的交易（同一檔同一個進場日）
     與日子不覆寫；重算出來不一樣就列進回傳值，由呼叫的人印出來。帳本裡有、這次沒算到的（原始檔被修剪掉）照留。
     """
-    try:
-        with open(LEDGER, encoding="utf-8") as f:
-            ledger = json.load(f)
-    except (OSError, ValueError):
-        ledger = {"v": 1, "accounts": {}}
+    ledger = load_ledger()
     drift = []
     for name, live in accounts.items():
         if not live or not live.get("started"):
@@ -233,6 +244,8 @@ def update_ledger(accounts: dict) -> list:
             elif d == acc["d"][-1]:
                 # 最後一天可能是盤後重跑（資料補齊），以這次的為準
                 acc["eq"][i], acc["bench"][i] = e, b
+        if snaps and snaps.get(name):
+            acc["snap"] = snaps[name]
     ledger["updated"] = datetime.now(TPE).isoformat(timespec="seconds")
     with open(LEDGER, "w", encoding="utf-8") as f:
         json.dump(ledger, f, ensure_ascii=False, separators=(",", ":"))
@@ -281,7 +294,8 @@ def main() -> int:
             "r60": pct(x[-1] / x[-61] - 1) if len(x) > 60 else None,
             "dd": pct(x[-1] / x[peak] - 1), "peak": ds[peak],
             "vol": pct(r.std() * np.sqrt(245)) if len(r) > 20 else None,
-            "sharpe": round(float(r.mean() / r.std() * np.sqrt(245)), 2) if len(r) > 20 and r.std() > 0 else None,
+            # 波動小到只剩浮點誤差（整段空手、或帳本四捨五入過的淨值接上重算的）就不算，不然會除出天文數字
+            "sharpe": round(float(r.mean() / r.std() * np.sqrt(245)), 2) if len(r) > 20 and r.std() > 1e-7 else None,
         }
 
     def months(e, b, ds):
@@ -296,9 +310,9 @@ def main() -> int:
         return out
 
     def stats(res, start):
-        e, b = res["eq"][start:], res["bench"][start:]
-        ds = dates[start:]
-        r = [t["r"] for t in res["trades"]]
+        return stats_of(res["eq"][start:], res["bench"][start:], dates[start:], [t["r"] for t in res["trades"]])
+
+    def stats_of(e, b, ds, r):
         return {
             "ret": pct(e[-1] - 1), "bret": pct(b[-1] - 1),
             "mdd": pct(S.max_drawdown(e)), "bmdd": pct(S.max_drawdown(b)),
@@ -321,21 +335,91 @@ def main() -> int:
             "r": pct(D.ACf[last, k] / D.AOf[p["e"], k] - 1),
         })
 
-    def track(runner, sg, since, holding=holding, stay=lambda p: p["x"] > T):
-        """實盤追蹤：(頁面要的 dict, 明天開盤還不用賣的那幾檔, 模擬結果, 起點)"""
+    ledger = load_ledger()
+    code_at = {c: k for k, c in enumerate(D.codes)}
+    date_at = {d: i for i, d in enumerate(dates)}
+    snaps = {}
+
+    def pack(snap, i):
+        """模擬器的狀態 → 帳本（代號、日期，不存索引：下次的資料起點不同，索引會位移）"""
+        if not snap:
+            return None
+        pos = []
+        for p in snap["pos"]:
+            q = {"c": D.codes[p["k"]], "s": dates[p["s"]], "e": dates[p["e"]], "xo": int(p["x"] - p["e"]),
+                 "amt": float(p["amt"])}
+            if "mode" in p:
+                q.update({"mode": p["mode"], "to": p["to"], "n": p["n"]})
+            pos.append(q)
+        return {"d": dates[i], "units": float(snap["units"]), "cashv": float(snap["cashv"]),
+                "bench_div": float(snap["bench_div"]), "pos": pos}
+
+    def unpack(snap, sg):
+        """帳本 → 模擬器的 init；對不上（代號或日期不在這次的資料裡）就回 None"""
+        try:
+            pos = []
+            for q in snap["pos"]:
+                k, e = code_at[q["c"]], date_at[q["e"]]
+                p = {"k": k, "s": date_at.get(q["s"], e - 1), "e": e, "x": e + q["xo"], "amt": q["amt"]}
+                if "mode" in q:
+                    p.update({"mode": q["mode"], "to": q["to"], "n": q["n"]})
+                    if q["mode"] == "close":
+                        # 處置迄日當時還沒到的，存的是暫定值；改從這次的處置清單查最後一個交易日
+                        ev = next((x for x in sg if x["k"] == k and dates[x["s"]] == q["s"]), None)
+                        if ev:
+                            p["x"] = ev["ie"]
+                pos.append(p)
+            return {"units": snap["units"], "cashv": snap["cashv"], "bench_div": snap["bench_div"], "pos": pos}
+        except KeyError:
+            return None
+
+    def track(runner, sg, since, name, holding=holding, stay=lambda p: p["x"] > T):
+        """實盤追蹤：(頁面要的 dict, 明天開盤還不用賣的那幾檔, 從起點到今天的淨值 {dates, eq, bench})
+
+        起點往前還有 WARM 天資料時從起點整段重算（跟以前一樣）；不夠時從帳本存的狀態接著算，
+        狀態那天以前的淨值與交易照抄帳本。兩種都會把「SNAP_LAG 天前收盤」的狀態存回帳本。"""
         li = next((i for i, d in enumerate(dates) if d >= since), None)
         live = {"from": since, "started": li is not None}
         if li is None:
-            return live, set(), None, None
-        res = runner(D, sg, li)
+            return live, set(), None
+        acc = (ledger.get("accounts") or {}).get(name) or {}
+        snap0 = acc.get("snap")
+        target = last - SNAP_LAG
+        init, t0 = None, li
+        if li < WARM or FORCE_RESUME:
+            if snap0 and snap0["d"] in date_at and date_at[snap0["d"]] >= WARM and acc.get("from") == since:
+                init = unpack(snap0, sg)
+            if init is None:
+                print(f"! {name}：起點前不到 {WARM} 天資料、帳本也沒有可用的狀態，照舊從起點重算（前段訊號不完整）")
+            else:
+                t0 = date_at[snap0["d"]] + 1
+        res = runner(D, sg, t0, init=init, snap_at=target if target >= t0 else None)
+        snaps[name] = pack(res["snap"], target) or (snap0 if init else None)
         staying = {p["k"] for p in res["open"] if stay(p)}
+        new_trades = [trade(t) for t in res["trades"]]
+        if init is None:
+            ds, eq, bench = dates[li:], list(res["eq"][li:]), list(res["bench"][li:])
+            old_trades = []
+        else:
+            # 狀態那天（含）以前照抄帳本，之後是這次算的
+            keep = [i for i, d in enumerate(acc["d"]) if d <= snap0["d"]]
+            ds = [acc["d"][i] for i in keep] + dates[t0:]
+            eq = [acc["eq"][i] for i in keep] + list(res["eq"][t0:])
+            bench = [acc["bench"][i] for i in keep] + list(res["bench"][t0:])
+            old_trades = [{**t, "ind": ind.get(t["c"])} for t in acc.get("trades", []) if t["xd"] <= snap0["d"]]
+        full = {"dates": ds, "eq": np.array(eq, float), "bench": np.array(bench, float)}
+        rets = [t["r"] / 100 for t in old_trades] + [t["r"] for t in res["trades"]]
         live.update({
             "holdings": [holding(p) for p in sorted(res["open"], key=lambda p: p["e"])],
-            "trades": [trade(t) for t in reversed(res["trades"])],
-            "stats": stats(res, li), "curve": curve(res, li),
+            # 新的在前；同一天出場好幾筆時依進場日、代號排（帳本也是這個順序），兩種算法才排得一樣
+            "trades": sorted(old_trades + new_trades, key=lambda t: (t["xd"], t["ed"], t["c"]), reverse=True),
+            "stats": stats_of(full["eq"], full["bench"], ds, rets),
+            "curve": {"dates": ds, "eq": [round(float(x), 4) for x in full["eq"]],
+                      "bench": [round(float(x), 4) for x in full["bench"]]},
             "cash": round(float(res["cash"] / res["eq"][last]) * 100, 1),
+            "resumed": snap0["d"] if init else None,
         })
-        return live, staying, res, li
+        return live, staying, full
 
     def yearly(runner, sg, ys, holding=holding):
         yr = runner(D, sg, ys)
@@ -351,8 +435,22 @@ def main() -> int:
         res = {"eq": sum(parts) / len(parts), "bench": bench, "trades": []}
         return {"from": dates[start], "stats": stats(res, start), "curve": curve(res, start)}
 
+    def mix_live(fulls, bench_of):
+        """實盤的組合：各帳的 full 曲線依日期對齊，從 bench_of（最晚開始的那個帳）的起點算"""
+        ds = bench_of["dates"]
+        parts = []
+        for f in fulls:
+            at = {d: i for i, d in enumerate(f["dates"])}
+            i0 = at.get(ds[0])
+            base = f["eq"][i0 - 1] if i0 else 1.0
+            parts.append(np.array([f["eq"][at[d]] for d in ds]) / base)
+        e = sum(parts) / len(parts)
+        b = bench_of["bench"]
+        return {"from": ds[0], "stats": stats_of(e, b, ds, []),
+                "curve": {"dates": ds, "eq": [round(float(x), 4) for x in e], "bench": [round(float(x), 4) for x in b]}}
+
     # 實盤追蹤
-    live, staying, res_a, li = track(S.run, sig, LIVE_FROM)
+    live, staying, full_a = track(S.run, sig, LIVE_FROM, "a")
     # 多空：0050（還原）收盤在 120 日線之下是空頭，明天開盤不買新股、閒錢放現金
     n = S.RULE["regime_ma"]
     reg = S.regime_ma(D, n)
@@ -388,8 +486,8 @@ def main() -> int:
 
     # ---- 候選版：創 250 日新高 ＋ 營收創高（背景追蹤，頁面不顯示；base 是定案的 A 從同一天起算）
     sigx = S.signals_cand(D)
-    live_x, staying_x, _, lx = track(S.run, sigx, LIVE_FROM_CAND)
-    base_x = track(S.run, sig, LIVE_FROM_CAND)[0]
+    live_x, staying_x, _ = track(S.run, sigx, LIVE_FROM_CAND, "cand")
+    base_x = track(S.run, sig, LIVE_FROM_CAND, "base")[0]
     free_x = max(0, cap - len(staying_x))
     signals_x, n_buy_x = [], 0
     for k in sorted(np.nonzero(sigx[last])[0], key=lambda k: -np.nan_to_num(D.ret20[last, k])):
@@ -407,7 +505,7 @@ def main() -> int:
 
     # ---- 策略 B：好財報 ＋ 開高（規則在 strategy.py 的 RULE_B；多空開關跟 A 同一個）
     sigb, info = S.signals_b(D)
-    live_b, staying_b, res_b, lb = track(S.run_b, sigb, LIVE_FROM_B)
+    live_b, staying_b, full_b = track(S.run_b, sigb, LIVE_FROM_B, "b")
     cap_b = S.RULE_B["slots"] if bull else S.RULE_B["bear_slots"]
     free_b = max(0, cap_b - len(staying_b))
     signals_b, n_buy_b = [], 0
@@ -427,7 +525,7 @@ def main() -> int:
         "rule": S.RULE_B, "signals": signals_b, "free": free_b,
         "live": live_b, "year": year_b, "research": RESEARCH_B,
         "mix": {
-            "live": mix([res_a["eq"], res_b["eq"]], res_b["bench"], lb) if res_a and res_b and lb > li else None,
+            "live": mix_live([full_a, full_b], full_b) if full_a and full_b and LIVE_FROM_B > LIVE_FROM else None,
             "year": mix([yr["eq"], yr_b["eq"]], yr_b["bench"], ys),
         },
     }
@@ -438,7 +536,7 @@ def main() -> int:
     def stay_c(p):
         return p["mode"] == "close"                       # 收盤跌停延到明天開盤賣的，明天就空出來
 
-    live_c, staying_c, res_c, lc = track(S.run_c, evc, LIVE_FROM_C, holding=holding_c, stay=stay_c)
+    live_c, staying_c, full_c = track(S.run_c, evc, LIVE_FROM_C, "c", holding=holding_c, stay=stay_c)
     free_c = max(0, S.RULE_C["slots"] - len(staying_c))
     up10 = D.ACf[last] / D.ACf[last - 10] - 1
     signals_c, n_buy_c = [], 0
@@ -456,8 +554,8 @@ def main() -> int:
         "rule": S.RULE_C, "signals": signals_c, "free": free_c,
         "live": live_c, "year": year_c, "research": RESEARCH_C,
         "mix": {
-            "live": (mix([res_a["eq"], res_b["eq"], res_c["eq"]], res_c["bench"], lc)
-                     if res_a and res_b and res_c and lc >= lb > li else None),
+            "live": (mix_live([full_a, full_b, full_c], full_c)
+                     if full_a and full_b and full_c and LIVE_FROM_C >= LIVE_FROM_B > LIVE_FROM else None),
             "year": mix([yr["eq"], yr_b["eq"], yr_c["eq"]], yr_c["bench"], ys),
         },
     }
@@ -473,30 +571,30 @@ def main() -> int:
     }
     with open(OUT, "w", encoding="utf-8") as f:
         json.dump(out, f, ensure_ascii=False, separators=(",", ":"))
-    drift = update_ledger({"a": live, "b": live_b, "c": live_c, "cand": live_x})
+    drift = update_ledger({"a": live, "b": live_b, "c": live_c, "cand": live_x, "base": base_x}, snaps)
     if drift:
         print(f"! 實盤帳本有 {len(drift)} 處跟這次重算對不上（帳本照舊）：")
         for line in drift[:10]:
             print(f"    {line}")
     ls = live.get("stats") or {}
     print(f"{dates[last]}：訊號 {len(signals)} 檔，明天空位 {free}、要買 {n_buy} 檔；"
-          f"實盤{'自 ' + LIVE_FROM if li is not None else '尚未開始（' + LIVE_FROM + ' 起）'}"
+          f"實盤{'自 ' + LIVE_FROM if live['started'] else '尚未開始（' + LIVE_FROM + ' 起）'}"
           f"{'，' + str(ls.get('ret')) + '% vs 0050 ' + str(ls.get('bret')) + '%' if ls else ''}；"
           f"{'多頭' if bull else '空頭'}（0050 距 {n} 日線 {regime['gap']}%）；"
           f"近一年 {year['stats']['ret']}% vs 0050 {year['stats']['bret']}%")
     lsx, lsx0 = live_x.get("stats") or {}, base_x.get("stats") or {}
     print(f"  候選（創 {S.CAND_HIGH} 日新高＋營收創高，不顯示）：訊號 {len(signals_x)} 檔（A 多出 {len(cand_out['dropped'])} 檔）；"
-          f"實盤{'自 ' + LIVE_FROM_CAND if lx is not None else '尚未開始（' + LIVE_FROM_CAND + ' 起）'}"
+          f"實盤{'自 ' + LIVE_FROM_CAND if live_x['started'] else '尚未開始（' + LIVE_FROM_CAND + ' 起）'}"
           f"{'，' + str(lsx.get('ret')) + '% vs 同日起算的 A ' + str(lsx0.get('ret')) + '%、0050 ' + str(lsx.get('bret')) + '%' if lsx else ''}；"
           f"近一年 {cand_out['year']['stats']['ret']}%")
     lsb = live_b.get("stats") or {}
     print(f"  B（好財報＋開高）：訊號 {len(signals_b)} 檔，明天空位 {free_b}、要買 {n_buy_b} 檔；"
-          f"實盤{'自 ' + LIVE_FROM_B if lb is not None else '尚未開始（' + LIVE_FROM_B + ' 起）'}"
+          f"實盤{'自 ' + LIVE_FROM_B if live_b['started'] else '尚未開始（' + LIVE_FROM_B + ' 起）'}"
           f"{'，' + str(lsb.get('ret')) + '% vs 0050 ' + str(lsb.get('bret')) + '%' if lsb else ''}；"
           f"近一年 {year_b['stats']['ret']}% vs 0050 {year_b['stats']['bret']}%")
     lsc = live_c.get("stats") or {}
     print(f"  C（處置期間）：今天公布 {len(signals_c)} 檔，明天空位 {free_c}、要買 {n_buy_c} 檔；"
-          f"實盤{'自 ' + LIVE_FROM_C if lc is not None else '尚未開始（' + LIVE_FROM_C + ' 起）'}"
+          f"實盤{'自 ' + LIVE_FROM_C if live_c['started'] else '尚未開始（' + LIVE_FROM_C + ' 起）'}"
           f"{'，' + str(lsc.get('ret')) + '% vs 0050 ' + str(lsc.get('bret')) + '%' if lsc else ''}；"
           f"近一年 {year_c['stats']['ret']}% vs 0050 {year_c['stats']['bret']}% -> {os.path.relpath(OUT)}")
     return 0

@@ -191,7 +191,7 @@ def signals_cand(D: Data):
 
 def simulate(D: Data, sig, start: int, end: int | None = None, hold=None, K=None, delay=0,
              order="ret20", skip_limit=True, seed=None, rand_n=None, exit=None,
-             regime=None, exit_bear=None, K_bear=None, bear_idle="0050"):
+             regime=None, exit_bear=None, K_bear=None, bear_idle="0050", init=None, snap_at=None):
     """從第 start 天開盤開始照規則操作（start−1−delay 天的訊號），到第 end−1 天收盤。
 
     exit 是出場規則（不給就是定案的「抱 hold 天」）。每天收盤後判斷，成立就隔天開盤賣：
@@ -216,6 +216,12 @@ def simulate(D: Data, sig, start: int, end: int | None = None, hold=None, K=None
       open    還在手上：[{k, s, e, x, amt}]（x 可能 ≥ T，表示還沒到出場日）
       cash    最後一天收盤時的閒錢（0050 或現金）
     rand_n 不是 None 時是隨機對照：每天在流動池裡隨機挑 rand_n[s] 檔當訊號。
+
+    接著算（實盤帳，見 build_strategy.py）：
+      snap_at  第 snap_at 天收盤後的帳戶狀態放進回傳的 snap（{units, cashv, bench_div, pos}）
+      init     從這份狀態接著算：start 要是存狀態那天的隔天。持股的進場日要還在 D 裡（進場價用 AOf 重算，
+               因為之後又除權息時整段還原價會跟著變）。持有期間最高價（trail 出場用）不存，接著算時從進場價重來——
+               定案的三套都沒有用 trail
     """
     hold = hold or RULE["hold"]
     ex_bull = {"hold": hold, **(exit or {})}
@@ -225,8 +231,15 @@ def simulate(D: Data, sig, start: int, end: int | None = None, hold=None, K=None
     T = D.T if end is None else end
     cost = RULE["cost"]
     rng = random.Random(seed)
-    units, cashv = 1.0 / D.b_open[start], 0.0           # 起點全部放 0050
-    pos, trades, held = [], [], set()
+    if init:
+        units, cashv, bench_div = init["units"], init["cashv"], init["bench_div"]
+        pos = [{**p, "peak": D.AOf[p["e"], p["k"]], "ex": ex_bull} for p in init["pos"]]
+    else:
+        units, cashv = 1.0 / D.b_open[start], 0.0       # 起點全部放 0050
+        bench_div = D.b_open[start]
+        pos = []
+    trades, held = [], {p["k"] for p in pos}
+    snap = None
     eq = np.full(D.T, np.nan)
     bench = np.full(D.T, np.nan)
     for t in range(start, T):
@@ -284,7 +297,7 @@ def simulate(D: Data, sig, start: int, end: int | None = None, hold=None, K=None
                 pos.append({"k": k, "s": s, "e": t, "x": x, "amt": amt, "peak": D.AOf[t, k], "ex": ex})
                 held.add(k)
         eq[t] = units * D.b_close[t] + cashv + sum(p["amt"] * D.ACf[t, p["k"]] / D.AOf[p["e"], p["k"]] for p in pos)
-        bench[t] = D.b_close[t] / D.b_open[start]
+        bench[t] = D.b_close[t] / bench_div
         if rules:                                          # 收盤後判斷要不要明天開盤賣
             for p in pos:
                 ex = p["ex"]
@@ -304,12 +317,15 @@ def simulate(D: Data, sig, start: int, end: int | None = None, hold=None, K=None
                     p["x"] = min(p["x"], t + 1)
                 elif ex.get("renew") and p["x"] == t + 1 and sig[t, k]:
                     p["x"] = t + 1 + ex["hold"]
+        if t == snap_at:
+            snap = {"units": units, "cashv": cashv, "bench_div": bench_div,
+                    "pos": [{f: p[f] for f in ("k", "s", "e", "x", "amt")} for p in pos]}
     for p in pos:
         p.pop("ex", None)
     for tr in trades:
         tr.pop("ex", None)
     return {"eq": eq, "bench": bench, "trades": trades, "open": pos,
-            "cash": units * D.b_close[T - 1] + cashv}
+            "cash": units * D.b_close[T - 1] + cashv, "snap": snap}
 
 
 # --------------------------------------------------------------------------
@@ -430,7 +446,7 @@ def disposal_events(D: Data, site=SITE):
 
 def simulate_c(D: Data, ev, start: int, end: int | None = None, K=None, delay=0, order="ret20", seed=None,
                skip_limit=True, last=None, slip=0.0, ld=True, hold=None, exit_open=False,
-               regime=None, bear_idle="cash"):
+               regime=None, bear_idle="cash", init=None, snap_at=None):
     """策略 C 的逐日模擬，帳的記法跟 simulate 一樣（閒錢是 0050 的單位數，收盤結算）。
 
     ev 是 disposal_events 的清單。s+1+delay 開盤買；last 給數字就改成「只抱最後 last 天」
@@ -438,6 +454,7 @@ def simulate_c(D: Data, ev, start: int, end: int | None = None, K=None, delay=0,
     exit_open＝改成出關那天開盤賣；hold 給數字就改成固定抱 hold 天、第 hold+1 天開盤賣。
     slip 是額外的來回滑價。regime 給了就是空頭不買新股、閒錢依 bear_idle 放現金或 0050。
     回傳跟 simulate 一樣的 dict；open 裡每一筆多帶 to（處置迄日）、n（第幾次）、mode（"close"／"open"）。
+    init／snap_at 跟 simulate 一樣（接著算）；持股多存 mode、to、n，進場價 px 用 AOf 重算。
     """
     K = K or RULE_C["slots"]
     T = D.T if end is None else end
@@ -449,8 +466,15 @@ def simulate_c(D: Data, ev, start: int, end: int | None = None, K=None, delay=0,
         if last is not None:
             t0 = max(t0, e["ie"] - last + 1)
         by[t0].append(e)
-    units, cashv = 1.0 / D.b_open[start], 0.0
-    pos, trades, held = [], [], set()
+    if init:
+        units, cashv, bench_div = init["units"], init["cashv"], init["bench_div"]
+        pos = [{**p, "px": D.AOf[p["e"], p["k"]]} for p in init["pos"]]
+    else:
+        units, cashv = 1.0 / D.b_open[start], 0.0
+        bench_div = D.b_open[start]
+        pos = []
+    trades, held = [], {p["k"] for p in pos}
+    snap = None
     eq = np.full(D.T, np.nan)
     bench = np.full(D.T, np.nan)
 
@@ -524,9 +548,12 @@ def simulate_c(D: Data, ev, start: int, end: int | None = None, K=None, delay=0,
                 keep.append(p)
         pos = keep
         eq[t] = units * bc + cashv + sum(p["amt"] * D.ACf[t, p["k"]] / p["px"] for p in pos)
-        bench[t] = bc / D.b_open[start]
+        bench[t] = bc / bench_div
+        if t == snap_at:
+            snap = {"units": units, "cashv": cashv, "bench_div": bench_div,
+                    "pos": [{f: p[f] for f in ("k", "s", "e", "x", "amt", "mode", "to", "n")} for p in pos]}
     return {"eq": eq, "bench": bench, "trades": trades, "open": pos,
-            "cash": units * D.b_close[T - 1] + cashv}
+            "cash": units * D.b_close[T - 1] + cashv, "snap": snap}
 
 
 def run_c(D: Data, ev, start: int, **kw):

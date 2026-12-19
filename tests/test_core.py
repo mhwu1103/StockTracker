@@ -312,3 +312,42 @@ def test_broker_parse_tpex_民國日期():
     assert rows == [("1020", "合庫", 574.0, 1100.0, 0.0), ("1021", "合庫台中", 578.0, 0.0, 1100.0)]
     assert fb.parse_tpex({"tables": []}) == (None, [])
 
+
+# --------------------------------------------------------------------------- #
+# 策略模擬器「接著算」：從中間某天的狀態接著跑，要跟整段跑一模一樣（實盤帳第二步的地基）
+# --------------------------------------------------------------------------- #
+class _FakeData:
+    """simulate 用得到的那幾個欄位：T 天 × N 檔的還原開收盤、0050、20 日漲幅"""
+
+    def __init__(self, T=120, N=12, seed=3):
+        import numpy as np
+        rng = np.random.default_rng(seed)
+        self.T = T
+        px = 100 * np.exp(np.cumsum(rng.normal(0, 0.02, (T, N)), 0))
+        self.ACf = px
+        self.AOf = px * np.exp(rng.normal(0, 0.005, (T, N)))
+        self.AO = self.AOf.copy()
+        self.LIMIT_OPEN = np.zeros((T, N), bool)
+        self.ret20 = rng.normal(0, 0.1, (T, N))
+        self.b_close = 50 * np.exp(np.cumsum(rng.normal(0, 0.01, T)))
+        self.b_open = self.b_close * np.exp(rng.normal(0, 0.003, T))
+
+
+def test_simulate_resume_matches_full_run():
+    import numpy as np
+    import strategy as S
+    D = _FakeData()
+    rng = np.random.default_rng(7)
+    sig = rng.random((D.T, 12)) < 0.15
+    regime = rng.random(D.T) < 0.8                       # 偶爾空頭：閒錢轉現金、不買新股
+    opts = {"K": 4, "hold": 7, "regime": regime, "K_bear": 0, "bear_idle": "cash"}
+    full = S.simulate(D, sig, 30, snap_at=70, **opts)
+    assert full["snap"] and full["snap"]["pos"]           # 存狀態那天手上有股票，才測得到持股接續
+    res = S.simulate(D, sig, 71, init=full["snap"], **opts)
+    assert np.allclose(res["eq"][71:], full["eq"][71:], rtol=0, atol=1e-12)
+    assert np.allclose(res["bench"][71:], full["bench"][71:], rtol=0, atol=1e-12)
+    after = [t for t in full["trades"] if t["x"] > 70]
+    assert [(t["k"], t["e"], t["x"], round(t["r"], 12)) for t in res["trades"]] == \
+           [(t["k"], t["e"], t["x"], round(t["r"], 12)) for t in after]
+    assert [(p["k"], p["e"], p["x"]) for p in res["open"]] == [(p["k"], p["e"], p["x"]) for p in full["open"]]
+
