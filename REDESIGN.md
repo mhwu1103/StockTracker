@@ -253,7 +253,7 @@
 
 載入量：第一版直接讀現有檔（`rule.json` 194 KB 最重，只需要 `taiex` 那段）；第二步在後端加 `scripts/build_today.py` 出一份 `data/today.json`（預估 <20 KB），首頁只讀這一份。
 
-舊首頁的使用者：`#/rank` 照舊可以書籤；另在「今天」頁右上給一個「設為首頁：今天／成交值排行」切換（存 `stocktracker.home`），不想改習慣的人一鍵回去。
+舊首頁的使用者：`#/rank` 照舊可以書籤；另在「今天」頁右上給一個「設為首頁：今天／成交值排行」切換（存 `stocktracker.home`），不想改習慣的人一鍵回去。（2026-12-19 已拿掉這個切換：沒帶網址一律先到「今天」，要看排行用 `#/rank` 書籤或導覽。）
 
 ### 4.4 個股頁作為「一檔股票的所有資訊」
 
@@ -306,7 +306,7 @@
 | 項目 | 改的檔 | 工作量 | 風險 |
 |---|---|---|---|
 | `renderToday()`，路由 `#/today`；`parseHash` 的預設值由 `rank` 改 `today` | `docs/app.js`（或新檔 `docs/today.js` 並加入 index.html、sw.js 的 `SHELL`） | M～L | 中：首頁要讀 5～6 份檔，手機首屏時間要量；先做骨架再逐塊補 |
-| 「設為首頁」切換（`stocktracker.home`） | 同上 | S | 低 |
+| ~~「設為首頁」切換（`stocktracker.home`）~~ 已拿掉 | 同上 | S | 低 |
 | 大盤狀態卡把三派並排、寫明各管哪筆錢 | 同上 | S | 低，但文字要使用者確認 |
 | `NAV` 加「今天」群組；手機 tab bar 6 格 | `docs/nav.js` | S | 低 |
 | （之後）`build_today.py` 產 `data/today.json`，排程每天跑 | `scripts/`、workflow | M | 中：多一個排程步驟 |

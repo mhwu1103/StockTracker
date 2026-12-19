@@ -279,14 +279,8 @@ window.StockNav = (function () {
     }
   }
 
-  // 沒帶 hash 時跟 app.js 的 parseHash 一樣看首頁設定（stocktracker.home），預設是今天
-  const homeView = () => {
-    try {
-      return localStorage.getItem('stocktracker.home') === 'rank' ? 'rank' : 'today';
-    } catch (err) {
-      return 'today';
-    }
-  };
+  // 沒帶 hash 時跟 app.js 的 parseHash 一樣，到「今天」
+  const homeView = () => 'today';
   const viewFromHash = () => location.hash.replace(/^#\/?/, '').split('?')[0].split('/')[0] || homeView();
 
   paintNav(standalone || viewFromHash());

@@ -9428,15 +9428,11 @@ function applyShareParams(route) {
 }
 
 /**
- * 沒帶 hash 進站（含 PWA 的 start_url）時到哪一頁。預設是「今天」；在今天頁選了
- * 「設為首頁：成交值排行」的人照舊到 #/rank（存在 stocktracker.home，today.js 寫入）。
+ * 沒帶 hash 進站（含 PWA 的 start_url）時到「今天」。曾經可以在今天頁改成先到成交值排行
+ * （stocktracker.home），2026-12 拿掉了；舊的鍵留在瀏覽器裡也不再讀。
  */
 function homeView() {
-  try {
-    return localStorage.getItem('stocktracker.home') === 'rank' ? 'rank' : 'today';
-  } catch (err) {
-    return 'today';
-  }
+  return 'today';
 }
 
 function parseHash() {

@@ -34,13 +34,6 @@
  * 只往外露 window.renderToday；app.js 的 getJSON、loadDaily、esc、num 等在呼叫時才用到。
  */
 (function () {
-  // 首頁的選擇。'rank' 的人沒帶 hash 進站時照舊到成交值排行（app.js 的 parseHash 讀這個鍵）
-  const HOME_KEY = 'stocktracker.home';
-  const HOME_OPTS = [
-    { value: 'today', label: '今天' },
-    { value: 'rank', label: '成交值排行' },
-  ];
-
   // 持股與自選：跟紀律頁、排行榜同一份，這裡只讀不寫
   const POS_KEY = 'stocktracker.rule.pos';
 
@@ -94,14 +87,6 @@
 
   /** 讀到就回資料，讀不到回 null（那一塊自己寫「暫無資料」） */
   const soft = (p) => p.then((v) => v, () => null);
-
-  function homeChoice() {
-    try {
-      return localStorage.getItem(HOME_KEY) === 'rank' ? 'rank' : 'today';
-    } catch (err) {
-      return 'today';
-    }
-  }
 
   function readPos() {
     try {
@@ -556,9 +541,8 @@
   async function renderToday(view) {
     const idx = state.index;
     const latest = idx.latest;
-    const home = homeChoice();
     const stale = daysSinceTaipei(latest);
-    // 更新時間跟資料日同一天就只寫時分（手機上這一行要跟「設為首頁」擠同一列）
+    // 更新時間跟資料日同一天就只寫時分
     const up = idx.updated || '';
     const updated = up.slice(0, 10) === latest ? up.slice(11, 16) : `${md(up.slice(0, 10))} ${up.slice(11, 16)}`;
 
@@ -567,10 +551,6 @@
         <span>資料日 <b>${md(latest)}</b> 收盤${up ? ` · 更新 ${esc(updated)}` : ''}${
           stale >= STALE_DAYS ? ` · <b class="rule-bad">已 ${stale} 天沒有更新</b>` : ''}${
           state.date !== latest ? ` · <b class="rule-bad">本頁固定看最新一天，不跟頁首選的 ${md(state.date)}</b>` : ''}</span>
-        <span class="today-home" title="直接打開網站（網址沒帶 #/…）時先到哪一頁；不會切換現在這一頁">開站先到
-          ${HOME_OPTS.map((o) => `<button type="button" class="pill ${o.value === home ? 'active' : ''}" data-home="${o.value}">${o.label}</button>`).join('')}
-          <span class="today-home__msg" role="status"></span>
-        </span>
       </div>
       ${card('state', '大盤狀態', '', '')}
       ${card('act', '明天要做的事', '三套策略', 'strategy.html')}
@@ -579,28 +559,6 @@
       ${card('move', '今天什麼在動', '', '')}
       ${card('world', '昨夜國際', '', '')}
     </div>`;
-
-    // 設為首頁：存起來就好，畫面由 app.js 那個 .pill 的事件委派呼叫 render() 重畫
-    // 沒帶 hash 進來的（首頁就是靠沒 hash 才到這裡）先補上 #/today，否則選了「成交值排行」
-    // 的那一下重畫就會依新的首頁跳到排行去，人還沒看到按鈕變色就被帶走了
-    view.querySelectorAll('[data-home]').forEach((btn) => btn.addEventListener('click', () => {
-      if (!location.hash) history.replaceState(null, '', `${location.pathname}${location.search}#/today`);
-      try {
-        localStorage.setItem(HOME_KEY, btn.dataset.home);
-      } catch (err) {
-        /* 記不住就算了，下次沒帶 hash 進站還是到「今天」 */
-      }
-      // 這排是設定、不是分頁：按了畫面不會換，所以要明講設好了什麼，並給一條現在就過去的路。
-      // render() 重畫後舊的節點會被換掉，所以等它重畫完再寫進新的那一個
-      const pick = btn.dataset.home;
-      setTimeout(() => {
-        const msg = document.querySelector('.today-home__msg');
-        if (!msg) return;
-        msg.innerHTML = pick === 'rank'
-          ? '已設定，下次打開網站會先到成交值排行 · <a class="linky" href="#/rank">現在去看 →</a>'
-          : '已設定，下次打開網站會先到這一頁';
-      }, 0);
-    }));
 
     const boxes = {};
     for (const k of ['state', 'act', 'mine', 'disp', 'move', 'world']) boxes[k] = view.querySelector(`#tc-${k} .today-body`);

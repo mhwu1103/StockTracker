@@ -3009,11 +3009,6 @@ button.ustag {
   color: var(--muted);
 }
 .today-fresh b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
-.today-home { display: inline-flex; align-items: center; gap: 4px; }
-.today-home .pill { min-height: 28px; padding: 3px 10px; font-size: 12px; }
-.today-home { flex-wrap: wrap; }
-.today-home__msg { font-size: 12px; color: var(--muted); }
-.today-home__msg:empty { display: none; }
 .today-card > h2 .today-all { float: right; font-size: 12px; font-weight: 400; color: var(--accent); text-decoration: none; }
 .today-none { padding: 14px 8px; font-size: 13px; }
 .today-state {
