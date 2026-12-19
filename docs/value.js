@@ -3,18 +3,23 @@
  *
  * 回答的問題：**照這套價值規則，今天該不該撿？撿哪一族、哪一檔？**
  *
- * 與同一組的「紀律」頁是兩套相反的派別：那一頁是趨勢派（跌破均線就走），這一頁是價值派
+ * 與同一組的「趨勢紀律」是兩套相反的派別：那一頁是趨勢派（跌破均線就走），這一頁是價值派
  * （跌下來、本益比回到自己的歷史低檔就撿）。兩頁並排，是為了讓人先決定自己這一筆錢屬於
  * 哪一派，再照那一派的規則做——同一筆錢兩套一起用，停損隨時會被「跌了要加碼」推翻。
  *
- *   大盤   高檔不追、下跌分批撿、台積電下跌是訊號、盤整別碰正 2
- *   題材   子族群的月營收（量）與報價（價），量價齊揚的排前面
- *   估值   每一檔的本益比落在它自己近五年區間的哪一格
- *   本益比 全市場照近四季本益比直接排（低到高／高到低），可篩上市上櫃與產業
- *   存股   金融股的殖利率、5% 殖利率價、股淨比位階
- *   價差   KD 20／80，只給 ETF 與金融股
- *   回測   過去每個月底照同一套規則判的位階，之後 3／6／12 個月真的比較會漲嗎
- *   規則   上面每一條的門檻
+ * 四個分頁，照「先看大盤 → 挑族群 → 挑個股 → 回頭查規則」的順序；一個分頁裡有幾段的，第二排切段：
+ *
+ *   今天         大盤：高檔不追、下跌分批撿、台積電下跌是訊號、盤整別碰正 2（槓桿 ETF）
+ *   挑哪一族     題材   子族群的月營收（量）與報價（價），量價齊揚的排前面
+ *                價差   KD 20／80，只給 ETF 與金融股
+ *   挑哪一檔     估值   每一檔的本益比落在它自己近五年區間的哪一格
+ *                本益比 全市場照近四季本益比直接排（低到高／高到低），可篩上市上櫃與產業
+ *                存股   金融股的殖利率、5% 殖利率價、股淨比位階
+ *   規則與回測   規則   上面每一條的門檻
+ *                回測   過去每個月底照同一套規則判的位階，之後 3／6／12 個月真的比較會漲嗎
+ *
+ * 段的值就是改版前 8 個分頁的值（market、theme…），所以 stocktracker.valueview 存過的舊值
+ * 照 OLD_VIEW 對到新分頁、而且直接落在原本那一段。
  *
  * 最上面的搜尋框跨過這六個軸：打代號、名稱或子族群名，列出符合的每一檔，並把這一頁對它的
  * 所有判斷（本益比位階、營收、存股、KD、題材）攤在同一張卡上——從某一檔出發問「照這套
@@ -26,16 +31,38 @@
 
 const DATA = 'data';
 
-const VIEWS = [
-  { value: 'market', label: '大盤' },
-  { value: 'theme', label: '題材' },
-  { value: 'stock', label: '估值' },
-  { value: 'pe', label: '本益比' },
-  { value: 'income', label: '存股' },
-  { value: 'kd', label: '價差' },
-  { value: 'backtest', label: '回測' },
-  { value: 'rules', label: '規則' },
+// 四個分頁，每個分頁裡的段（段的值＝改版前的分頁值）
+const TABS = [
+  { value: 'today', label: '今天', secs: ['market'] },
+  { value: 'group', label: '挑哪一族', secs: ['theme', 'kd'] },
+  { value: 'pick', label: '挑哪一檔', secs: ['stock', 'pe', 'income'] },
+  { value: 'rules', label: '規則與回測', secs: ['rules', 'backtest'] },
 ];
+
+const SECS = [
+  { value: 'market', label: '大盤' },
+  { value: 'theme', label: '題材（量價）' },
+  { value: 'kd', label: '價差（KD）' },
+  { value: 'stock', label: '估值位階' },
+  { value: 'pe', label: '本益比排行' },
+  { value: 'income', label: '存股' },
+  { value: 'rules', label: '規則' },
+  { value: 'backtest', label: '回測' },
+];
+
+// 改版前 stocktracker.valueview 存的是 8 個分頁之一：對到新的分頁（段就是它自己）
+const OLD_VIEW = {
+  market: 'today',
+  theme: 'group',
+  kd: 'group',
+  stock: 'pick',
+  pe: 'pick',
+  income: 'pick',
+  backtest: 'rules',
+  rules: 'rules',
+};
+
+const tabOf = (sec) => (Object.prototype.hasOwnProperty.call(OLD_VIEW, sec) ? OLD_VIEW[sec] : 'today');
 
 const LEVEL = StockJudge.value.LEVEL;   // 位階的名稱與單檔判定在 lib/judge.js，個股頁也用同一份
 
@@ -104,7 +131,8 @@ const KD_SIG = {
 
 const state = {
   data: null,
-  view: 'market',
+  tab: 'today',
+  sec: {},             // 分頁 -> 停在哪一段；沒有就是那一分頁的第一段
   lv: 'cheap',
   sort: 'pos',
   openT: new Set(),
@@ -166,7 +194,8 @@ function riverChart(rows, b) {
 const SEARCH_LIMIT = 30;
 
 const KEYS = {
-  view: 'stocktracker.valueview',
+  view: 'stocktracker.valueview',      // 分頁：today／group／pick／rules（舊值見 OLD_VIEW）
+  sec: 'stocktracker.valuesec',        // 停在哪一段：market、theme…（＝改版前的分頁值）
   lv: 'stocktracker.valuelv',
   sort: 'stocktracker.valuesort',
   h: 'stocktracker.valueh',
@@ -186,6 +215,21 @@ function pills(name, options, current) {
   return `<div class="pills">${options
     .map((o) => `<button class="pill ${o.value === current ? 'active' : ''}" data-${name}="${o.value}">${esc(o.label)}</button>`)
     .join('')}</div>`;
+}
+
+/** 現在畫的是哪一段 */
+function curSec() {
+  const t = TABS.find((x) => x.value === state.tab) || TABS[0];
+  const s = state.sec[t.value];
+  return t.secs.includes(s) ? s : t.secs[0];
+}
+
+/** 跳到某一段（連帶切到它所在的分頁），並記下來 */
+function goSec(sec) {
+  state.tab = tabOf(sec);
+  state.sec[state.tab] = sec;
+  save(KEYS.view, state.tab);
+  save(KEYS.sec, sec);
 }
 
 const lvChip = (lv) => (lv ? `<span class="val-lv val-lv--${lv}">${LEVEL[lv]}</span>` : '');
@@ -321,11 +365,13 @@ function themeView(d) {
   }).join('');
 
   return `<section class="card">
+      <details class="explain"><summary>這一段在講什麼</summary>
       <p class="lede">找題材的順序是：<b>哪裡在漲價、缺貨</b> → 往上下游找受惠股 → 看獲利成長 → 最後才看本益比。
       這裡把「漲價、缺貨」換成抓得到的兩個訊號：<b>量</b>是子族群 ${esc(d.revMonth)} 月營收年增率的中位數
       （≥ ${r.volUp}% 量增、比上月多 ${r.volAccel} 個百分點加速、過半公司創一年新高），
-      <b>價</b>是報價頁裡對到這一族的報價近三個月漲跌（≥ ${r.priceUp}% 價漲）。量價齊揚的排最前面。
+      <b>價</b>是「上游報價」裡對到這一族的報價近三個月漲跌（≥ ${r.priceUp}% 價漲）。量價齊揚的排最前面。
       點開看成分股在自己歷史區間的哪一格。</p>
+      </details>
     </section>
     <section class="card">${rows}</section>`;
 }
@@ -362,10 +408,12 @@ function stockView(d) {
   const r = d.rules;
 
   return `<section class="card">
+      <details class="explain"><summary>這一段在講什麼</summary>
       <p class="lede">本益比只跟<b>它自己</b>的歷史比。近 ${r.bandYears} 年每一年各取最低、平均、最高，
       平均起來是三道門檻：≤ 平均最低叫<b>便宜</b>、≤ 平均叫<b>相對便宜</b>、再往上是偏貴、≥ 平均最高是昂貴。
       題材族群與金融股共 ${all.length} 檔，${rated} 檔評得出來（虧損、歷史不滿 ${r.minYears} 年的不評價）。
       便宜的前提是<b>業績沒問題</b>：本益比低、但近三個月營收平均負成長的，標成「小心是陷阱」。</p>
+      </details>
       <div class="controls">
         ${pills('lv', LEVEL_FILTERS.map((o) => ({ ...o, label: `${o.label} ${count(o.value)}` })), state.lv)}
         ${pills('sort', STOCK_SORTS, state.sort)}
@@ -429,7 +477,7 @@ async function loadPeMonth(d, month) {
     console.error(err);
     peHist[month] = null;
   }
-  if (state.view === 'pe' && state.peMonth === month) render();
+  if (curSec() === 'pe' && state.peMonth === month) render();
 }
 
 function peView(d) {
@@ -497,9 +545,11 @@ function peView(d) {
   }
 
   return `<section class="card">
+      <details class="explain"><summary>這一段在講什麼</summary>
       <p class="lede">全市場有本益比的個股，照<b>近四季</b>本益比直接排，虧損的不列。
-      這是絕對數字，不同產業不能直接比——金融、營建、航運的本益比本來就低；排在最前面的個位數，常是賣地、處分投資這類一次性獲利撐出來的，點進去看營收與 EPS 再說。要看一檔跟它自己的歷史比貴不貴，用「估值」分頁。
+      這是絕對數字，不同產業不能直接比——金融、營建、航運的本益比本來就低；排在最前面的個位數，常是賣地、處分投資這類一次性獲利撐出來的，點進去看營收與 EPS 再說。要看一檔跟它自己的歷史比貴不貴，用同一分頁的「估值位階」那一段。
       有色塊的是題材股或金融股，顯示它今天在自己歷史區間的位階。</p>
+      </details>
       <details class="val-defs">
         <summary>標示怎麼看</summary>
         <dl>
@@ -560,10 +610,12 @@ function incomeView(d) {
       <span class="price">5% 價 ${s.yldPrice ? fmt(s.yldPrice, 2) : '—'}${under ? '・<b class="val-good">股價在下面</b>' : ''}</span>`);
   };
   return `<section class="card">
+      <details class="explain"><summary>這一段在講什麼</summary>
       <p class="lede">存股的前提是<b>不會倒</b>：往下攤平只對不會歸零的東西有意義。金融股用比較保守的<b>股淨比</b>
       看位階（門檻算法同估值），<b>5% 殖利率價 = 現金股利 × ${r.yieldPrice}</b>，股價在它下面，殖利率就有 5%。
       官股銀行另外標出來。照殖利率由高到低排。</p>
       <p class="note">殖利率是證交所與櫃買用最近一次的股利算的；配股（股票股利）不在裡面，愛配股的金融股會被低估。</p>
+      </details>
     </section>
     <section class="card">${fin.map(row).join('')}</section>`;
 }
@@ -594,10 +646,12 @@ function kdView(d) {
   }).join('');
 
   return `<section class="card">
+      <details class="explain"><summary>這一段在講什麼</summary>
       <p class="lede">做價差只用 KD：日 K &lt; ${r.kdLow} 分批買、到 ${r.kdPause} 暫停加碼、&gt; ${r.kdHigh} 分批賣；
       日 K 已低、週 K 也 &lt; ${r.kdLow} 的，是「續跌還可以再加碼」。<b>只用在不會歸零的東西上</b>——
       名單只有近 20 個交易日進過成交值前 300 名的原型 ETF（不含債券、槓桿、反向——後兩者長期會被磨耗）與金融股。</p>
       <p class="note">股價不可能每次猜對：分批進、分批出，有賺就好，再等下一次。借錢買的部位不要長抱。</p>
+      </details>
     </section>
     ${groups || '<p class="hint">今天沒有 KD 訊號。</p>'}`;
 }
@@ -698,9 +752,11 @@ function backtestView() {
     </tr>`).join('');
 
   return `<section class="card">
+      <details class="explain"><summary>這一段在講什麼</summary>
       <p class="lede">把「今天」換成過去的每一個月底：用<b>那時候</b>看得到的本益比區間與營收，照這一頁同一套規則判位階，
       再看之後的報酬。報酬含當時殖利率換算的現金股利；<b>超額</b>是減掉同一個月底全市場普通股的報酬中位數（等權）。
       範圍是全市場，不是題材清單——題材清單是今天挑的，拿它回測等於先挑了贏家。</p>
+      </details>
       <div class="controls">${pills('h', HORIZONS, state.h)}</div>
       <p class="rule-level rule-level--${(g.cheap && g.pricey && g.cheap.medEx - g.pricey.medEx >= 1) ? 'ok' : 'warn'}">
         <span>${btVerdict(g)}</span></p>
@@ -751,14 +807,14 @@ function rulesView(d) {
   return `<section class="card">
       <h2>這一頁的規則</h2>
       <ol class="rule-rules">${items.map(([t, b], k) => `<li><b>${k + 1}｜${esc(t)}</b><span>${esc(b)}</span></li>`).join('')}</ol>
-      <p class="note">跟「紀律」頁的趨勢派是相反的兩套：那邊跌破均線就走，這邊跌下來才撿。先決定這一筆錢
+      <p class="note">跟「趨勢紀律」的趨勢派是相反的兩套：那邊跌破均線就走，這邊跌下來才撿。先決定這一筆錢
         屬於哪一派，再照那一派做，不要兩套混用。</p>
     </section>
     <section class="card note">
       <h2>資料與限制</h2>
       <p>本益比、殖利率、股淨比來自證交所 BWIBBU 與櫃買 peQryDate，是<b>近四季</b>的，不是法人預估的明年；
         區間用每個月最後一個交易日的值（${esc(d.peSince)} 起），會略為低估年內真正的最高與最低。</p>
-      <p>月營收來自公開資訊觀測站（最新 ${esc(d.revMonth)}）；報價來自本站報價頁。收盤到 ${esc(d.asof)}。</p>
+      <p>月營收來自公開資訊觀測站（最新 ${esc(d.revMonth)}）；報價來自本站「上游報價」。收盤到 ${esc(d.asof)}。</p>
       <p>這些都是機械式的判斷，不是投資建議。規則的門檻寫在 <code>scripts/build_value.py</code>。</p>
     </section>`;
 }
@@ -886,9 +942,22 @@ function render() {
     LWChart.mount($('#view'));
     return;
   }
-  const view = { market: marketView, theme: themeView, stock: stockView, pe: peView, income: incomeView, kd: kdView, backtest: backtestView, rules: rulesView }[state.view] || marketView;
+  const sec = curSec();
+  const tab = TABS.find((x) => x.value === state.tab) || TABS[0];
+  const view = { market: marketView, theme: themeView, stock: stockView, pe: peView, income: incomeView, kd: kdView, backtest: backtestView, rules: rulesView }[sec] || marketView;
+  const secPills = tab.secs.length > 1
+    ? `<div class="controls val-secs">${pills('vsec', SECS.filter((o) => tab.secs.includes(o.value)), sec)}</div>` : '';
   $('#view').innerHTML = `
-    <section class="card"><div class="controls val-views">${pills('view', VIEWS, state.view)}</div></section>
+    <section class="card"><div class="controls val-views">${pills('vtab', TABS, tab.value)}</div>${secPills}
+      <details class="explain"><summary>這一頁在講什麼</summary>
+        <p class="lede">價值派的規則：<b>跌下來、本益比回到自己的歷史低檔才撿</b>，高檔不追。照順序看——
+          「今天」先看大盤該動用幾份資金、台積電與正 2（槓桿 ETF）；「挑哪一族」找量價齊揚的題材，ETF 與金融股看 KD 做價差；
+          「挑哪一檔」看每一檔的本益比落在自己近五年區間的哪一格、全市場本益比排行、金融股存股；
+          「規則與回測」是每一條的門檻，與過去照同一套規則判的位階之後真的有沒有比較會漲。</p>
+        <p class="note">跟「趨勢紀律」是相反的兩派：那邊跌破均線就走，這邊跌下來才撿。先決定這一筆錢屬於哪一派，再照那一派做。
+          「三套策略」管的是策略帳，也不跟這一頁的份數混用。最上面的搜尋框可以直接查一檔，把這一頁對它的判斷攤在同一張卡上。</p>
+      </details>
+    </section>
     ${view(d)}`;
 }
 
@@ -897,9 +966,12 @@ function bind() {
     const btn = ev.target.closest('button');
     if (!btn) return;
     const ds = btn.dataset;
-    if (ds.view) {
-      state.view = ds.view;
-      save(KEYS.view, state.view);
+    if (ds.vtab) {
+      state.tab = ds.vtab;
+      save(KEYS.view, state.tab);
+      save(KEYS.sec, curSec());
+    } else if (ds.vsec) {
+      goSec(ds.vsec);
     } else if (ds.lv) {
       state.lv = ds.lv;
       save(KEYS.lv, state.lv);
@@ -941,8 +1013,7 @@ function bind() {
       // 搜尋卡上的題材：清掉搜尋、切到題材軸、展開那一族
       state.q = '';
       $('#q').value = '';
-      state.view = 'theme';
-      save(KEYS.view, state.view);
+      goSec('theme');
       state.openT.add(ds.goto);
     } else if (ds.t) {
       if (state.openT.has(ds.t)) state.openT.delete(ds.t);
@@ -994,7 +1065,15 @@ function restore() {
       const v = localStorage.getItem(key);
       return list.some((o) => o.value === v) ? v : null;
     };
-    state.view = pick(KEYS.view, VIEWS) || state.view;
+    // 分頁：新值直接用；改版前的 8 個值照 OLD_VIEW 對過去，而且停在原本那一段
+    const v = localStorage.getItem(KEYS.view);
+    const sec = localStorage.getItem(KEYS.sec);
+    if (TABS.some((t) => t.value === v)) {
+      state.tab = v;
+      if (sec && tabOf(sec) === v) state.sec[v] = sec;
+    } else if (Object.prototype.hasOwnProperty.call(OLD_VIEW, v)) {
+      goSec(v);
+    }
     state.lv = pick(KEYS.lv, LEVEL_FILTERS) || state.lv;
     state.sort = pick(KEYS.sort, STOCK_SORTS) || state.sort;
     state.h = pick(KEYS.h, HORIZONS) || state.h;

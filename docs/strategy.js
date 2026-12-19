@@ -1,14 +1,15 @@
 /*
- * 策略（strategy.html）：三套各一個帳，最上面一排切換——
+ * 三套策略（strategy.html）：三套各一個帳——
  *   A  動能 ＋ 營收創新高、抱 20 天、最多 10 檔（strategy.json 最上層的欄位）
  *   B  好財報 ＋ 開高、抱 20 天、最多 20 檔（strategy.json 的 b，欄位相同；另有 mix＝A、B 兩個帳各放一半）
  *   C  處置期間：公布隔天開盤買、處置最後一天收盤賣、最多 10 檔、不看多空（strategy.json 的 c；mix＝三個帳各放三分之一）
- * 多空開關（0050 對 120 日線）A、B 共用。底下三個分頁三套都一樣：
+ * 多空開關（0050 對 120 日線）A、B 共用。最上面一排是三個分頁：
  *
- *   今天   多空狀態（0050 對 120 日線）、今天收盤後的訊號（明天開盤照空位依序買）與實盤追蹤的持股
+ *   今天   三套上下並排、各一張卡：多空狀態、明天買賣的名單、持股數與空位——不必切三次。
+ *          每張卡底下收著那一套的訊號明細與實盤持股（原本「今天」分頁的內容）
  *   績效   實盤追蹤（2026-10-19 起）與近一年照同一套規則跑的淨值，都跟 0050 並排；
- *          空頭時閒錢是現金，淨值在空頭期間不跟著 0050 動
- *   規則   規則本身、5 年回測的範圍，與它在哪些地方會輸
+ *          空頭時閒錢是現金，淨值在空頭期間不跟著 0050 動。第二排切三套
+ *   規則   規則本身、5 年回測的範圍，與它在哪些地方會輸。第二排切三套
  *
  * 訊號、持股與淨值全在 scripts/build_strategy.py 算好（算式跟回測共用 scripts/strategy.py），這裡只畫。
  * 回測的數字一律報範圍與輸的年份——頁面上不能長得比回測更有把握。
@@ -26,10 +27,13 @@ const STRATS = [
   { value: 'c', label: '處置期間' },
 ];
 const PAGE = 20;
+// 兩個設定鍵的選項都沒改名（today／perf／rules、a／b／c），舊值照讀。
+// 「今天」不再分三套，strategywhich 只管績效與規則那兩個分頁停在哪一套
 const KEY_TAB = 'stocktracker.strategytab';
 const KEY_STRAT = 'stocktracker.strategywhich';
 
-const state = { data: null, strat: 'a', tab: 'today', more: {} };
+// more：「再列 20 檔」按了幾次；open：「今天」每張卡底下的明細有沒有打開（重畫時照原樣）
+const state = { data: null, strat: 'a', tab: 'today', more: {}, open: new Set() };
 const isB = () => state.strat === 'b';
 const isC = () => state.strat === 'c';
 
@@ -127,8 +131,8 @@ function stockRow(r, main, cls, foot, sub) {
   </a>`;
 }
 
-function listMore(name, rows, render, empty) {
-  const key = `${state.strat}-${name}`;
+function listMore(name, rows, render, empty, strat = state.strat) {
+  const key = `${strat}-${name}`;
   const shown = rows.slice(0, PAGE * (state.more[key] || 1));
   const rest = rows.length - shown.length;
   return `${shown.length ? shown.map(render).join('') : `<p class="hint">${empty}</p>`}
@@ -157,9 +161,26 @@ function futLine(f) {
 }
 
 // --------------------------------------------------------------------------
-function todayView(d) {
-  const B = isB();
-  const C = isC();
+/** 多空開關：一行摘要；完整的說明與外資台指期收在底下（三套要擠進一屏） */
+function regimeCard(R, hold) {
+  if (!R) return '';
+  return `<section class="card stg-regime">
+    <details class="stg-more">
+      <summary><span class="today-tag ${R.bull ? 'is-ok' : 'is-warn'}">${R.bull ? '多頭' : '空頭'}</span>
+        0050 距 ${R.ma} 日線 ${pct(R.gap, 1)}（${md(R.since)} 起${R.bull ? '站上' : '跌破'}）：
+        ${R.bull ? '前兩套照常買進' : '前兩套不買新股、閒錢放現金'}；處置期間不看多空</summary>
+    <p class="rule-level rule-level--${R.bull ? 'ok' : 'warn'}">
+      <b>${R.bull ? '多頭：照常買進' : '空頭：明天不買新股，閒錢放現金'}</b>
+      <span>0050 收盤 ${fmt(R.close)}，距 ${R.ma} 日線 ${pct(R.gap, 1)}。${esc(R.since)} 起${R.bull ? '站在線上' : '跌破'}。
+        ${R.bull ? `跌破 ${R.ma} 日線就停止買新股、閒錢轉現金。` : `手上的股票照原規則抱滿 ${hold} 天；站回 ${R.ma} 日線才恢復買進。`}
+        這個開關管動能＋營收創高、好財報＋開高兩套；處置期間不看多空。</span>
+    </p>${futLine(R.fut)}</details></section>`;
+}
+
+/** 一套策略的訊號明細與實盤持股（原本「今天」分頁的內容），收在那一套卡片底下的 <details> 裡 */
+function todayDetail(d, key) {
+  const B = key === 'b';
+  const C = key === 'c';
   const u = d.rule;
   const L = d.live;
   const buys = d.signals.filter((s) => s.buy);
@@ -188,31 +209,148 @@ function todayView(d) {
       每檔投入淨值的 1/${u.slots}，抱 ${u.hold} 個交易日。<b>錯過就不追</b>：回測裡晚 1 天還行，晚 5 天以上超額剩不到一成。`
     : `收盤創 60 日新高、最新月營收創 12 個月新高、在成交值前 300 的常客。照 20 日漲幅排，有空位就依序買；
       開盤就漲停的跳過、換下一檔（得等開盤才知道）。每檔投入淨值的 1/${u.slots}，抱 ${u.hold} 個交易日。`;
-  const R = C ? null : d.regime;              // 策略 C 不看多空
-  const regime = R ? `<section class="card">
-    <p class="rule-level rule-level--${R.bull ? 'ok' : 'warn'}">
-      <b>${R.bull ? '多頭：照常買進' : '空頭：明天不買新股，閒錢放現金'}</b>
-      <span>0050 收盤 ${fmt(R.close)}，距 ${R.ma} 日線 ${pct(R.gap, 1)}。${esc(R.since)} 起${R.bull ? '站在線上' : '跌破'}。
-        ${R.bull ? `跌破 ${R.ma} 日線就停止買新股、閒錢轉現金。` : `手上的股票照原規則抱滿 ${d.rule.hold} 天；站回 ${R.ma} 日線才恢復買進。`}</span>
-    </p>${futLine(R.fut)}</section>` : '';
-  const bear = R && !R.bull;
-  return `${regime}<section class="card">
-    <h2>${bear ? '今天的訊號（空頭，不買）' : '明天開盤要買'} <small>${d.d} 收盤後 · 空位 ${d.free}/${d.rule.slots}${C ? ' · 不看多空' : ''}</small></h2>
-    <p class="note">${what}</p>
+  const bear = !C && d.regime && !d.regime.bull;
+  return `<p class="note">${what}</p>
+    <h3 class="gy-sec">${bear ? '今天的訊號（空頭，不買）' : '明天開盤要買'}</h3>
     ${bear
-      ? listMore('buy', d.signals, sigRow, none)
-      : listMore('buy', buys, sigRow, d.signals.length ? '今天有訊號，但空位都滿了。' : none)}
-  </section>
-  ${rest.length && !bear ? `<section class="card"><h2>其他訊號 <small>${rest.length} 檔 · 沒有空位或已持有</small></h2>
-    ${listMore('rest', rest, sigRow, '')}</section>` : ''}
-  <section class="card">
-    <h2>實盤持股 <small>${L.started ? `${esc(L.from)} 起` : `${esc(L.from)} 開盤開始`}</small></h2>
+      ? listMore('buy', d.signals, sigRow, none, key)
+      : listMore('buy', buys, sigRow, d.signals.length ? '今天有訊號，但空位都滿了。' : none, key)}
+    ${rest.length && !bear ? `<h3 class="gy-sec">其他訊號 <small>${rest.length} 檔 · 沒有空位或已持有</small></h3>
+      ${listMore('rest', rest, sigRow, '', key)}` : ''}
+    <h3 class="gy-sec">實盤持股 <small>${L.started ? `${esc(L.from)} 起` : `${esc(L.from)} 開盤開始`}</small></h3>
     ${L.started
-      ? `${listMore('hold', L.holdings, holdingRow, '目前沒有持股，資金都在 0050。')}
+      ? `${listMore('hold', L.holdings, holdingRow, '目前沒有持股，資金都在 0050。', key)}
          <p class="note">沒用到的錢放 0050，目前約佔 ${fmt(L.cash, 0)}%。報酬是還原除權息、還沒扣賣出成本的帳面數字。</p>`
       : `<p class="hint">實盤追蹤從 ${esc(L.from)} 開盤開始：照上面這份清單買進，之後每一天都是回測沒看過的資料。
-         開始之前先看「績效」的近一年。</p>`}
+         開始之前先看「績效」的近一年。</p>`}`;
+}
+
+const addDays = (d, n) => {
+  const t = new Date(`${d}T00:00:00Z`);
+  t.setUTCDate(t.getUTCDate() + n);
+  return t.toISOString().slice(0, 10);
+};
+
+/**
+ * 下一個交易日：處置股的處置第一天就是下一個交易日（公告上寫的），有就用它；
+ * 沒有就估「下一個平日」（遇到休市會估錯，所以 sure=false）。跟今天首頁同一個估法
+ */
+function nextTradeDay(data) {
+  const latest = data.d;
+  const sig = data.c && data.c.signals && data.c.signals[0];
+  if (sig && sig.fr && sig.fr > latest) return { d: sig.fr, sure: true };
+  let d = addDays(latest, 1);
+  for (let k = 0; k < 7; k += 1) {
+    const wd = new Date(`${d}T00:00:00Z`).getUTCDay();
+    if (wd !== 0 && wd !== 6) break;
+    d = addDays(d, 1);
+  }
+  return { d, sure: false };
+}
+
+// 卡片上的持股最多列幾檔：三套要擠進一屏，其餘在明細裡
+const HOLD_SHOWN = 5;
+
+const nameLink = (r) => `<a class="today-stock" href="index.html#/stock/${esc(r.c)}">${esc(r.n || r.c)}</a>`;
+
+/** 「今天」分頁裡一套策略的卡：狀態、明天買、明天賣、持股，底下收著明細 */
+function stratCard(key, label, d, next) {
+  const C = key === 'c';
+  const u = d.rule;
+  const L = d.live;
+  const held = L.started ? L.holdings || [] : [];
+  const sigs = d.signals || [];
+  const R = d.regime;
+  const stopped = !C && R && !R.bull;
+
+  const status = C
+    ? '<span class="today-tag is-accent">不看多空</span>'
+    : stopped
+      ? '<span class="today-tag is-warn">空頭停手</span>'
+      : R ? '<span class="today-tag is-ok">多頭照買</span>' : '';
+
+  let buy;
+  if (stopped) {
+    buy = sigs.length ? `不買<small class="today-sub">（今天 ${sigs.length} 檔訊號都不買，名單在明細）</small>` : '不買';
+  } else {
+    const list = sigs.filter((s) => s.buy);
+    buy = list.length ? list.map(nameLink).join('、')
+      : sigs.length ? `<span class="today-sub">有 ${sigs.length} 檔訊號，但空位都滿了或已持有</span>` : '<span class="today-sub">沒有訊號</span>';
+    if (C) buy += ' <a class="stg-src" href="disposal.html">處置股頁 →</a>';
+  }
+
+  // 賣出：A、B 抱滿 20 天的明天開盤賣；C 處置最後一天收盤賣（收盤跌停沒賣掉的隔天開盤賣）。
+  // 下一個交易日是估的時候，最近一批處置結束日若在 10 天內，帶日期列出來（中間若休市那天其實就是明天）
+  const soonest = C && !next.sure
+    ? held.map((h) => h.to).filter((t) => t && t > next.d && t <= addDays(d.d, 10)).sort()[0]
+    : null;
+  const why = (h) => {
+    if (C) {
+      if (h.sell === 'open') return '開盤賣：前一天跌停沒賣掉';
+      if (h.to && h.to <= next.d) return '處置結束，收盤賣';
+      if (soonest && h.to === soonest) return `${md(h.to)} 處置結束，那天收盤賣`;
+      return '';
+    }
+    return h.left !== undefined && h.left <= 1 ? `抱滿 ${u.hold} 天，開盤賣` : '';
+  };
+  const byWhy = new Map();
+  held.forEach((h) => {
+    const w = why(h);
+    if (w) byWhy.set(w, [...(byWhy.get(w) || []), nameLink(h)]);
+  });
+  const sells = [...byWhy].map(([w, list]) => `${list.join('、')}<small class="today-sub">（${w}）</small>`);
+
+  const hold = !L.started
+    ? `<span class="today-sub">實盤從 ${esc(L.from)} 開盤開始</span>`
+    : held.length
+      ? held.slice(0, HOLD_SHOWN).map((h) => `${nameLink(h)} <em class="${dir(h.r)}">${pct(h.r, 1)}</em>`).join('、')
+        + (held.length > HOLD_SHOWN ? `<small class="today-sub">…等 ${held.length} 檔，全部在明細</small>` : '')
+      : '<span class="today-sub">沒有持股，資金都在 0050</span>';
+
+  const free = d.free ?? Math.max(0, u.slots - held.length);
+  const open = state.open.has(key);
+  return `<section class="card stg-card" id="stg-${key}">
+    <h2>${esc(label)} ${status}<small>持股 ${held.length} · 空位 ${free}/${u.slots}</small>
+      <span class="stg-links"><button type="button" class="stg-go" data-go="${key}:perf">績效</button><button type="button" class="stg-go" data-go="${key}:rules">規則</button></span></h2>
+    <div class="today-act">
+      <p><span class="today-k">明天買</span>${buy}</p>
+      <p><span class="today-k">明天賣</span>${sells.length ? sells.join('、') : '<span class="today-sub">沒有</span>'}</p>
+      <p><span class="today-k">持股</span>${hold}</p>
+    </div>
+    <details class="stg-more" data-fold="${key}"${open ? ' open' : ''}>
+      <summary>訊號明細與實盤持股</summary>
+      <div class="stg-more__body">${open ? todayDetail(d, key) : ''}</div>
+    </details>
   </section>`;
+}
+
+/** 「今天」：三套上下並排，一屏看完明天要做什麼 */
+function todayAll() {
+  const data = state.data;
+  const next = nextTradeDay(data);
+  const cards = STRATS.map(({ value, label }) => {
+    const d = merged(value);
+    return d ? stratCard(value, label, d, next) : '';
+  }).join('');
+  return `<details class="explain">
+        <summary>這一頁在講什麼</summary>
+        <p class="lede">三套照做就好的規則，各自是一個帳：<b>動能＋營收創高</b>、<b>好財報＋開高</b>、<b>處置期間</b>。
+          每天收盤後算好訊號，<b>明天開盤</b>照空位依序買；賣出的時間也是規則定好的（抱滿 20 天，或處置最後一天收盤）。
+          前兩套共用一個多空開關（0050 對 120 日線），空頭時不買新股；處置期間不看多空。</p>
+        <p class="note">底下每一張卡是一套：狀態、明天買、明天賣、現在的實盤持股。點「訊號明細與實盤持股」看每一檔的數字；
+          「績效」是實盤追蹤與近一年照規則跑的淨值，「規則」是規則本身與 5 年回測，兩個分頁都在第二排切三套。
+          三套策略管的是策略帳的錢；自己的持股聽「趨勢紀律」，逢低撿的部位聽「價值紀律」。</p>
+      </details>
+    </section>
+    ${regimeCard(data.regime, data.rule.hold)}
+    ${cards}`;
+}
+
+// B、C 的欄位蓋在最上層（A）的上面：日期、多空共用（多空只有 A、B 看），其餘各自一份
+function merged(key) {
+  const D = state.data;
+  if (key === 'a') return D;
+  return D[key] ? { ...D, ...D[key] } : null;
 }
 
 // 幾個帳各放一樣多的資金（B 那邊是 A、B 各一半，C 那邊是三套各三分之一）：淨值相加，不是共用空位
@@ -400,15 +538,36 @@ function rulesView(d) {
 
 // --------------------------------------------------------------------------
 function render() {
-  // B、C 的欄位蓋在最上層（A）的上面：日期共用（多空只有 A、B 看），其餘各自一份
-  const d = isB() ? { ...state.data, ...state.data.b } : isC() ? { ...state.data, ...state.data.c } : state.data;
+  if (state.tab === 'today') {
+    const D = state.data;
+    const n = (k) => (merged(k) ? merged(k).signals.length : 0);
+    const next = nextTradeDay(D);
+    $('#meta').textContent = `${D.d} 收盤後的訊號 · 明天是 ${next.d}${next.sure ? '' : '（估的，遇到休市順延）'} · `
+      + `訊號 ${STRATS.map((s) => `${s.label} ${n(s.value)}`).join('、')} 檔`;
+    // todayAll() 開頭是說明的 <details>，跟分頁列同一張卡，結尾自己關卡片
+    $('#view').innerHTML = `<section class="card stg-head"><div class="controls cyc-tabs">${pills('tab', TABS, state.tab)}</div>
+      ${todayAll()}`;
+    return;
+  }
+  const d = merged(state.strat) || state.data;
   $('#meta').textContent = `資料 ${d.d} · 訊號 ${d.signals.length} 檔${d.live.started ? ` · 實盤 ${pct(d.live.stats.ret, 1)}（0050 ${pct(d.live.stats.bret, 1)}）` : ''}`;
-  const head = `<section class="card"><div class="controls cyc-tabs">${pills('strat', STRATS, state.strat)}</div>
-    <div class="controls cyc-tabs">${pills('tab', TABS, state.tab)}</div></section>`;
+  // 績效與規則還是一套一套看：分頁在上、三套在第二排
+  const head = `<section class="card"><div class="controls cyc-tabs">${pills('tab', TABS, state.tab)}</div>
+    <div class="controls cyc-tabs">${pills('strat', STRATS, state.strat)}</div></section>`;
   const body = state.tab === 'perf' ? perfView(d)
-    : state.tab === 'rules' ? (isC() ? rulesViewC(d) : isB() ? rulesViewB(d) : rulesView(d)) : todayView(d);
+    : isC() ? rulesViewC(d) : isB() ? rulesViewB(d) : rulesView(d);
   $('#view').innerHTML = head + body;
   LWChart.mount($('#view'));
+}
+
+function setStrat(v) {
+  state.strat = v;
+  try { localStorage.setItem(KEY_STRAT, v); } catch (err) { /* 記不住就算了 */ }
+}
+
+function setTab(v) {
+  state.tab = v;
+  try { localStorage.setItem(KEY_TAB, v); } catch (err) { /* 記不住就算了 */ }
 }
 
 function bind() {
@@ -417,11 +576,17 @@ function bind() {
     if (!el) return;
     const ds = el.dataset;
     if (ds.strat) {
-      state.strat = ds.strat;
-      try { localStorage.setItem(KEY_STRAT, ds.strat); } catch (err) { /* 記不住就算了 */ }
+      setStrat(ds.strat);
     } else if (ds.tab) {
-      state.tab = ds.tab;
-      try { localStorage.setItem(KEY_TAB, ds.tab); } catch (err) { /* 記不住就算了 */ }
+      setTab(ds.tab);
+    } else if (ds.go) {
+      // 「今天」卡片上的「績效 →」「規則 →」：切到那一套的那個分頁
+      const [k, t] = ds.go.split(':');
+      setStrat(k);
+      setTab(t);
+      render();
+      window.scrollTo(0, 0);
+      return;
     } else if (ds.more) {
       state.more[ds.more] = (state.more[ds.more] || 1) + 1;
     } else {
@@ -429,6 +594,19 @@ function bind() {
     }
     render();
   });
+  // 明細第一次打開才畫（三套全畫出來很長）；記住開著的，按「再列」重畫時不會收起來
+  $('#view').addEventListener('toggle', (ev) => {
+    const el = ev.target;
+    if (!el.matches || !el.matches('details[data-fold]')) return;
+    const key = el.dataset.fold;
+    if (el.open) {
+      state.open.add(key);
+      const body = el.querySelector('.stg-more__body');
+      if (body && !body.innerHTML.trim()) body.innerHTML = todayDetail(merged(key), key);
+    } else {
+      state.open.delete(key);
+    }
+  }, true);
 }
 
 async function main() {
