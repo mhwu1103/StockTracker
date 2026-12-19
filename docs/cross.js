@@ -136,6 +136,21 @@ const sortedGroups = () => state.data.groups.slice().sort((a, b) => {
  * 隨期間與模式重算（昨日與季差一個量級，原始與超額也是），但不隨展開收合變動。
  */
 let barMax = 1;
+/*
+ * 格子底色的滿格基準：全表（族群與子題材）每一格絕對值的第 90 百分位。理由同上，
+ * 只是量的是格子本身，不是最右那一欄。
+ */
+let heatMax = 1;
+function computeHeatMax() {
+  const mags = [];
+  const add = (row) => markets().forEach((mk) => {
+    const v = valueOf(row, mk);
+    if (v !== null) mags.push(Math.abs(v));
+  });
+  for (const g of state.data.groups) { add(g); g.subs.forEach(add); }
+  mags.sort((a, b) => a - b);
+  heatMax = mags.length ? Math.max(0.5, mags[Math.floor(mags.length * 0.9)]) : 1;
+}
 function computeBarMax() {
   const mags = [];
   for (const g of state.data.groups) {
@@ -150,12 +165,11 @@ function computeBarMax() {
 // 版面
 // --------------------------------------------------------------------------
 
-function intro(data) {
-  const asof = markets().map((m) => `${esc(m.label)} ${esc(m.asof)}`).join('、');
+function intro() {
   return `<p class="pair-sub">同一個題材在美、日、韓、台四個市場的溫度，橫著比。
     <b>同時走強，跟只有一個市場在動，是完全不同的兩件事</b>——前者後面多半有真的需求，
     後者多半是單一市場的資金或消息。所以預設排的是<b>最弱的那一市</b>：跑最慢的那一個
-    也在漲，這個題材才算在漲。四欄量的是同一段日曆時間，各市場最後一場：${asof}。</p>`;
+    也在漲，這個題材才算在漲。四欄量的是同一段日曆時間。</p>`;
 }
 
 /*
@@ -210,31 +224,36 @@ function controls(data) {
   const expand = `<div class="pills"><button class="pill wide" data-expand="${all ? 'none' : 'all'}"
     title="${all ? '收掉所有展開的族群、子題材與個股' : `展開所有族群、子題材與四市成分股（約 ${expandedRows()} 列個股）`}"
     >${all ? '全部收起' : '全部展開'}</button></div>`;
-  return `<div class="pair-controls">
-    <label class="ctl"><span>看哪一段</span>${pills('span', spanOpts, String(state.span))}</label>
-    <label class="ctl"><span>怎麼比</span>${pills('mode', MODES, state.mode)}</label>
-    <label class="ctl"><span>排序</span>${pills('sort', SORTS, state.sort)}</label>
-    <label class="ctl"><span>整頁</span>${expand}</label>
+  // 四市各自的最後一場：都一樣就講一次，不一樣才一個一個列（差的那一兩天要看得見）
+  const dates = [...new Set(markets().map((m) => m.asof))];
+  const asof = dates.length === 1
+    ? `四市最後一場：${markets().map((m) => esc(m.tag)).join(' · ')} 都是 <b>${esc(dates[0])}</b>`
+    : `四市最後一場：${markets().map((m) => `${esc(m.tag)} ${esc(m.asof)}`).join(' · ')}`;
+  return `<div class="pair-controls cx-controls">
+    <div class="cx-seg" title="看哪一段">${pills('span', spanOpts, String(state.span))}</div>
+    <div class="cx-seg" title="怎麼比">${pills('mode', MODES, state.mode)}</div>
+    <div class="cx-seg cx-seg--sort" title="排序">${pills('sort', SORTS, state.sort)}</div>
+    ${expand}
+    <span class="cx-asof">${asof}</span>
   </div>`;
 }
 
 function benchCard(data) {
   if (!data.bench || !data.bench.length) return '';
+  // 大字是上面選的那一段；其餘三段跟著價位排在小字裡，整條時間線還是一眼看得完
   const cells = data.bench.map((b) => {
-    const spans = data.spans.map((s, i) => {
-      const v = (b.chg || [])[i];
-      return `${esc(s)} <span class="${trend(v)}">${signedPct(v)}</span>`;
-    }).join(' · ');
-    return `<div>
-      <div class="bname">${esc(b.n)}</div>
-      <div class="bval">${num(b.px, 0)}</div>
-      <div class="bspans">${spans}</div>
+    const v = (b.chg || [])[state.span];
+    const rest = data.spans.map((s, i) => (i === state.span ? ''
+      : `${esc(s)} <span class="${trend((b.chg || [])[i])}">${signedPct((b.chg || [])[i])}</span>`))
+      .filter(Boolean).join(' · ');
+    return `<div class="cx-tile">
+      <span class="cx-tile__lab">${esc(b.n)} <small>${esc(spanLabel())}</small></span>
+      <b class="${trend(v)}">${signedPct(v)}</b>
+      <span class="cx-tile__sub">${num(b.px, 0)}</span>
+      <span class="cx-tile__sub">${rest}</span>
     </div>`;
   }).join('');
-  return `<div class="bench">${cells}</div>
-    <p class="pair-hint">大盤是各市場的底，也是<b>扣掉各自大盤</b>那個模式減掉的東西。
-      <b>費城半導體</b>不是任何一個市場的底（超額不拿它減），它擺在這裡是因為這一頁
-      多數題材真正的景氣指標是它，不是那斯達克。</p>`;
+  return `<div class="cx-tiles">${cells}</div>`;
 }
 
 /** 一格：值 + 該市場算了幾檔（檔數少的那一格要打折扣，一檔的中位數就是那一檔）。 */
@@ -243,8 +262,11 @@ function cell(g, mk, rowId) {
   if (v === null) return '<td class="flat">—</td>';
   const n = g.cells[mk.k].codes.length;
   const on = state.cells.has(`${rowId}|${mk.k}`);
-  return `<td class="hit ${trend(v)}${n === 1 ? ' thin' : ''}${on ? ' open' : ''}"`
-    + ` data-row="${esc(rowId)}" data-mk="${esc(mk.k)}"`
+  // 底色深淺＝這一格在全表裡的大小（p90 滿格）；最淺也留 8%，才看得出是紅是綠
+  const h = Math.round(8 + Math.min(1, Math.abs(v) / heatMax) * 52);
+  const strong = h >= 34 ? ' cx-strong' : '';
+  return `<td class="hit ${trend(v)}${strong}${n === 1 ? ' thin' : ''}${on ? ' open' : ''}"`
+    + ` style="--h:${h}%" data-row="${esc(rowId)}" data-mk="${esc(mk.k)}"`
     + ` title="${esc(mk.label)} ${n} 檔的中位數，點開看是哪幾檔">${signedPct(v)}</td>`;
 }
 
@@ -364,18 +386,75 @@ function table(groups) {
   const head = '<th>題材</th>'
     + markets().map((m) => `<th>${esc(m.tag)}</th>`).join('')
     + `<th class="on">${state.sort === 'weak' ? '最弱' : state.sort === 'mid' ? '中位' : '台股'}</th>`;
-  return `<div class="scroller">
+  const by = state.sort === 'weak' ? '依最慢的那一市排' : state.sort === 'mid' ? '依四市中位排' : '依台股排';
+  return `<section class="card cx-table">
+    <h2>題材 × 四個市場 <small>${esc(spanLabel())}${state.mode === 'ex' ? '扣掉各自大盤' : '漲跌'}
+      · 各市成分股的中位數 · ${by}</small><span class="cx-h2r">點一列展開子題材、點一格看成分股</span></h2>
+    <div class="scroller">
     <table class="pair cross">
       <thead><tr>${head}</tr></thead>
       <tbody>${groups.map(groupRows).join('')}</tbody>
     </table>
-  </div>`;
+    </div>
+    <p class="cx-foot">格子越紅漲越多、越綠跌越多；淡的那幾格只有一檔；「—」是那個市場沒有對得上的公司。</p>
+  </section>`;
+}
+
+/*
+ * 右邊的一句話與「台股跟得最慢／跑最前面」。
+ *
+ * 只是把表上已經有的數字換個方向排：最弱那一欄取最大的那一族，以及每一族的台股
+ * 減去另外三市（有資料的那幾個）的中位數。三市不到兩個有資料的族不列——一個市場
+ * 的中位數就是它自己，拿來比只是在比那一個市場。
+ */
+function side(groups) {
+  const tw = markets().find((m) => m.k === 'tw');
+  const weakOf = (g) => {
+    const vals = valuesOf(g);
+    return vals.length >= 2 ? Math.min(...vals) : null;
+  };
+  const allUp = state.data.groups.filter((g) => badge(g));
+  const best = state.data.groups.map((g) => ({ g, w: weakOf(g) }))
+    .filter((r) => r.w !== null).sort((a, b) => b.w - a.w)[0];
+  const what = state.mode === 'ex' ? '扣掉各自大盤後' : '';
+  const span = spanLabel();
+  const lead = allUp.length
+    ? `這一${esc(span)}${what}有 <b class="accent">${allUp.length} 個題材</b>在有公司的市場全部上漲。`
+    : `這一${esc(span)}${what}沒有任何題材在三個以上的市場同時上漲。`;
+  const tail = best && best.w > 0
+    ? `跑最慢的那一市也漲最多的是 <b>${esc(best.g.name)}</b>（<span class="up">${signedPct(best.w)}</span>）——四個市場一起動，後面多半有真的需求。`
+    : best ? `連跑最慢的那一市也在漲的題材一個都沒有，最接近的是 <b>${esc(best.g.name)}</b>（<span class="${trend(best.w)}">${signedPct(best.w)}</span>）。` : '';
+
+  const gaps = state.data.groups.map((g) => {
+    const t = tw ? valueOf(g, tw) : null;
+    const others = markets().filter((m) => m.k !== 'tw').map((m) => valueOf(g, m)).filter((v) => v !== null);
+    return (t === null || others.length < 2) ? null : { g, d: t - median(others) };
+  }).filter(Boolean).sort((a, b) => a.d - b.d);
+  const pp = (d) => `${d > 0 ? '+' : ''}${num(d)}pp`;
+  const line = (r) => `<li><span>${esc(r.g.name)}</span><b class="${trend(r.d)}">${pp(r.d)}</b></li>`;
+  const slow = gaps.slice(0, 5).filter((r) => r.d < 0);
+  const fast = gaps.slice(-3).reverse().filter((r) => r.d > 0);
+  return `<aside class="cx-side">
+    <section class="card takeaway"><h2>一句話</h2><p class="lede">${lead}${tail}</p></section>
+    ${gaps.length ? `<section class="card cx-rank">
+      <h2>台股跟得最慢 <small>台股減其他三市中位數</small></h2>
+      <ul>${slow.length ? slow.map(line).join('') : '<li class="cx-none">沒有落後的族群</li>'}</ul>
+      <h3>台股跑最前面</h3>
+      <ul>${fast.length ? fast.map(line).join('') : '<li class="cx-none">沒有領先的族群</li>'}</ul>
+    </section>` : ''}
+  </aside>`;
 }
 
 function howToRead(data) {
   return `<details class="pair-note explain" data-fold="cross-how">
     <summary><h2>怎麼讀</h2></summary>
     <ul>
+      <li>最上面一排是各市場的大盤，大字是選的那一段。大盤是各市場的底，也是<b>扣掉各自大盤</b>
+        那個模式減掉的東西。<b>費城半導體</b>不是任何一個市場的底（超額不拿它減），它擺在這裡
+        是因為這一頁多數題材真正的景氣指標是它，不是那斯達克。</li>
+      <li>格子的<b>底色深淺</b>是那一格在整張表裡的大小（第 90 百分位為最深），越紅漲越多、
+        越綠跌越多。右邊的<b>台股跟得最慢／跑最前面</b>是每一族的台股減去另外三市（至少兩市
+        有資料）的中位數。</li>
       <li>每一格是那個市場、那一族<b>成分股漲跌幅的中位數</b>，不是加權也不是平均——
         一族裡常有一兩檔暴衝，用平均會被它拉著走。滑過去看得到那一格算了幾檔；
         <b>只有一檔的那一格會淡一階</b>，那不是中位數，就是那一檔。</li>
@@ -428,6 +507,7 @@ function methodNote(data) {
 function render() {
   const data = state.data;
   computeBarMax();
+  computeHeatMax();
   const groups = sortedGroups();
 
   $('#meta').textContent = `${groups.length} 個題材 · 看${spanLabel()} · ${modeLabel()}`
@@ -437,7 +517,7 @@ function render() {
     ${intro(data)}
     ${controls(data)}
     ${benchCard(data)}
-    ${table(groups)}
+    <div class="cx-grid">${table(groups)}${side(groups)}</div>
     ${howToRead(data)}
     ${methodNote(data)}`;
 }

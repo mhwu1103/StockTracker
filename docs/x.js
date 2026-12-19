@@ -59,7 +59,9 @@ const SORTS = [
 
 const state = {
   data: null,
-  view: 'recent',
+  // 預設是「標的」：這一頁的入口是「他最近在講哪幾檔」，時間軸是掃一眼用的第二層
+  view: 'ticker',
+  q: '',                // 查代號（標的軸的文字篩選）
   filter: 'all',
   sort: 'hot',
   openT: new Set(),     // 展開中的標的（已載進 tickers 的那幾個）
@@ -232,6 +234,8 @@ function recentView(data) {
 }
 
 function filtered(items) {
+  const q = state.q.trim().toUpperCase().replace(/^\$/, '');
+  if (q) items = items.filter((s) => s.t.startsWith(q) || String(s.n || '').toUpperCase().includes(q));
   if (state.filter === 'new') return items.filter((s) => !(s.g || []).length);
   if (state.filter === 'linked') return items.filter((s) => (s.g || []).length);
   return items;
@@ -245,17 +249,30 @@ function sortedTickers(items) {
   return rows;
 }
 
+/*
+ * 一檔一列：代號、中文名、一條長度＝當下排序那個量的橫條（有對照表的琥珀色、
+ * 沒有的灰色）、對到的族群、近期次數、全期次數。點下去展開他對那一檔的貼文。
+ *
+ * 族群只寫第一族加「等 N 族」，完整的族群在展開之後的第一行（與滑過去的提示）。
+ */
+let barScale = { key: 'hot', max: 1 };
 function tickerRow(row) {
   const open = state.openT.has(row.t);
   const detail = open ? tickerDetail(row.t) : '';
-  return `<article class="card x-tick ${open ? 'is-open' : ''}">
-    <button class="x-tick__head" data-ticker="${esc(row.t)}">
-      <span class="x-tick__sym">${open ? '▾' : '▸'} $${esc(row.t)}</span>
-      <span class="x-tick__name">${esc(row.n || '')}</span>
-      <span class="x-tick__chips">${linkChips(row)}</span>
-      <span class="x-tick__num">${row.hot ? `近 ${state.data.hotDays} 天 ${row.hot} 則 · ` : ''}共 ${num(row.c)} 則</span>
-      <span class="x-tick__ago">${esc(ago(row.last))}</span>
+  const groups = row.g || [];
+  const v = row[barScale.key] || 0;
+  const w = v ? Math.max(2, Math.round((v / barScale.max) * 100)) : 0;
+  const glab = groups.length ? `${groups[0]}${groups.length > 1 ? ` 等 ${groups.length} 族` : ''}` : '未追蹤';
+  return `<article class="xv-tick ${open ? 'is-open' : ''}">
+    <button class="xv-tick__head" data-ticker="${esc(row.t)}" title="${esc(groups.join('、') || '不在台股對照表上')}">
+      <span class="xv-tick__sym"><span class="caret">${open ? '▾' : '▸'}</span>${esc(row.t)}</span>
+      <span class="xv-tick__name${row.n ? '' : ' is-none'}">${esc(row.n || '沒有對照')}</span>
+      <span class="xv-tick__bar"><i class="${groups.length ? 'is-on' : ''}" style="width:${w}%"></i><em>${esc(glab)}</em></span>
+      <b class="xv-tick__hot">${row.hot || '·'}</b>
+      <span class="xv-tick__c">共 ${num(row.c)}</span>
+      <span class="xv-tick__ago">${esc(ago(row.last))}</span>
     </button>
+    ${open ? `<div class="xv-tick__chips">${linkChips(row)}</div>` : ''}
     ${detail}
   </article>`;
 }
@@ -284,19 +301,29 @@ function tickerView(data) {
       ? '<p class="lede">他提過、而且已經在台股對照表上的那幾檔。點開看他對那一檔說過什麼。</p>'
       : `<p class="lede">他提過的 ${num(rows.length)} 檔，預設照最近 ${data.hotDays} 天的提及次數排。</p>`;
 
-  return `<section class="card">
+  const key = state.sort === 'count' ? 'c' : 'hot';
+  barScale = { key, max: Math.max(1, ...rows.map((r) => r[key] || 0)) };
+  const sortLab = (SORTS.find((x) => x.value === state.sort) || SORTS[0]).label;
+  const list = `<section class="card xv-list">
+      <h2>${state.q ? `查「${esc(state.q)}」` : `近 ${data.hotDays} 天最常提到的標的`}
+        <small>${num(rows.length)} 檔 · 依${esc(sortLab)}</small>
+        <span class="xv-h2r">點一列看那一檔的全部貼文</span></h2>
       ${note}
-      <div class="controls">
-        ${pills('filter', FILTERS, state.filter)}
-        ${pills('sort', SORTS, state.sort)}
+      <div class="controls xv-sub">
+        <div class="xv-seg">${pills('filter', FILTERS, state.filter)}</div>
+        <div class="xv-seg">${pills('sort', SORTS, state.sort)}</div>
       </div>
-    </section>
-    ${rows.length ? rows.map(tickerRow).join('') : '<p class="hint">這個條件下沒有標的。</p>'}`;
+      <div class="xv-tick__head xv-tick__head--th"><span>代號</span><span>名稱</span><span>對到的族群</span>
+        <span class="${state.sort === 'hot' ? 'is-sort' : ''}">${data.hotDays} 天</span>
+        <span class="${state.sort === 'count' ? 'is-sort' : ''}">全期</span>
+        <span class="${state.sort === 'last' ? 'is-sort' : ''}">最後</span></div>
+      ${rows.length ? rows.map(tickerRow).join('') : '<p class="hint">這個條件下沒有標的。</p>'}
+    </section>`;
+  return `<div class="xv-grid">${list}${heatCard(data)}${latestCard(data)}</div>`;
 }
 
-function groupView(data) {
-  // 照台股族群把他提過的標的分組。一檔橫跨多族的就每一族都出現 ——
-  // 使用者是從族群找過來的，那一族裡少了一檔比重複出現更難發現。
+/** 族群熱度：每一族裡的標的近期提及次數加總（一檔對到幾族就每一族各算一次）。 */
+function groupStats(data) {
   const byGroup = new Map();
   for (const row of data.tickers || []) {
     for (const g of row.g || []) {
@@ -304,9 +331,7 @@ function groupView(data) {
       byGroup.get(g).push(row);
     }
   }
-  if (!byGroup.size) return '<p class="hint">沒有任何標的對得上台股族群。</p>';
-
-  const groups = [...byGroup.entries()]
+  return [...byGroup.entries()]
     .map(([name, rows]) => ({
       name,
       rows: rows.sort((a, b) => b.hot - a.hot || b.c - a.c),
@@ -314,6 +339,59 @@ function groupView(data) {
       count: rows.reduce((n, r) => n + r.c, 0),
     }))
     .sort((a, b) => b.hot - a.hot || b.count - a.count);
+}
+
+function heatCard(data) {
+  const groups = groupStats(data).filter((g) => g.hot > 0).slice(0, 8);
+  if (!groups.length) return '';
+  const max = Math.max(1, groups[0].hot);
+  return `<section class="card xv-heat">
+    <h2>族群熱度 <small>近 ${data.hotDays} 天提及次數加總</small></h2>
+    ${groups.map((g) => `<button class="xv-heat__row" data-gopen="${esc(g.name)}">
+      <span>${esc(g.name)}</span><b>${g.hot}</b>
+      <i style="width:${Math.max(2, Math.round((g.hot / max) * 100))}%"></i></button>`).join('')}
+    <p class="xv-foot">一檔可以對到好幾族，所以加總會比貼文數多。沒有對照的代號（灰條）不算進族群。點一族看那一族的標的。</p>
+  </section>`;
+}
+
+/** 最近幾則有提到代號的貼文，掃一眼用；完整的時間軸在「最近」。 */
+function latestCard(data) {
+  const posts = (data.recent || []).filter((p) => (p.t || []).length).slice(0, 4);
+  if (!posts.length) return '';
+  return `<section class="card xv-latest">
+    <h2>最近的貼文 <small>新的在上面 · 只列有提到代號的</small>
+      <button class="xv-h2r xv-link" data-view="recent">看全部最近貼文 →</button></h2>
+    ${posts.map((p) => `<div class="xv-post">
+      <time datetime="${esc(p.ts || '')}">${esc(when(p.ts))}</time>
+      <div class="xv-post__body"><p>${esc(String(p.s || '').split('\n')[0])}</p>
+        <div class="conds">${p.t.slice(0, 8).map((t) => `<button class="ustag" data-jump="${esc(t)}">$${esc(t)}</button>`).join('')}${p.t.length > 8 ? `<span class="xv-more">+${p.t.length - 8}</span>` : ''}</div></div>
+      <span class="xv-post__like">♥ ${num(p.likes)}</span>
+    </div>`).join('')}
+  </section>`;
+}
+
+/** 最上面四格：都是 index.json 已經有的數字。 */
+function statTiles(data) {
+  const [from, to] = data.span || [];
+  const hot = data.hot || [];
+  const top = hot.slice().sort((a, b) => b.hot - a.hot || b.c - a.c)[0];
+  const mapped = hot.filter((r) => (r.g || []).length).length;
+  const tile = (lab, big, sub, cls = '') => `<div class="xv-tile"><span class="xv-tile__lab">${lab}</span>
+    <b class="${cls}">${big}</b><span class="xv-tile__sub">${sub}</span></div>`;
+  return `<div class="xv-tiles">
+    ${tile('貼文總數', `${num(data.total)} <small>則</small>`, `${esc(String(from).slice(0, 7))} 起`)}
+    ${top ? tile(`近 ${data.hotDays} 天最常提`, esc(top.t), `${esc(top.n || '沒有對照')} · ${top.hot} 次`, 'accent') : ''}
+    ${tile('熱門標的有對照表', `${mapped} / ${hot.length}`, '對得到台股供應鏈的')}
+    ${tile('資料到', esc(String(to).slice(0, 10)), data.checked ? `抓取於 ${esc(when(data.checked))}` : '手動更新')}
+  </div>`;
+}
+
+function groupView(data) {
+  // 照台股族群把他提過的標的分組。一檔橫跨多族的就每一族都出現 ——
+  // 使用者是從族群找過來的，那一族裡少了一檔比重複出現更難發現。
+  const groups = groupStats(data);
+  if (!groups.length) return '<p class="hint">沒有任何標的對得上台股族群。</p>';
+  barScale = { key: 'hot', max: Math.max(1, ...(data.tickers || []).map((r) => r.hot || 0)) };
 
   return `<section class="card">
       <p class="lede">他提過的標的落在台股的哪一族。族群名稱與美股頁、四市題材是同一套，
@@ -345,9 +423,12 @@ function render() {
       : recentView(data);
 
   $('#view').innerHTML = `
-    <section class="card">
-      <div class="controls">${pills('view', VIEWS, state.view)}</div>
-    </section>
+    <div class="controls xv-controls">
+      <div class="xv-seg">${pills('view', VIEWS, state.view)}</div>
+      <input class="xv-q" type="search" placeholder="查代號，例如 NVDA、LITE" value="${esc(state.q)}"
+        aria-label="查代號" autocomplete="off" spellcheck="false">
+    </div>
+    ${statTiles(data)}
     ${view}
     ${sourceNote(data)}`;
 }
@@ -369,6 +450,19 @@ function sourceNote(data) {
 }
 
 function bind() {
+  /*
+   * 查代號：打字就篩標的軸（代號開頭或中文名包含）。重畫會換掉整個輸入框，
+   * 所以畫完要把焦點與游標放回去，不然每打一個字就要重點一次。
+   */
+  $('#view').addEventListener('input', (ev) => {
+    if (!ev.target.classList.contains('xv-q')) return;
+    const pos = ev.target.selectionStart;
+    state.q = ev.target.value;
+    if (state.view !== 'ticker') { state.view = 'ticker'; save(KEYS.view, state.view); }
+    render();
+    const box = $('.xv-q');
+    if (box) { box.focus(); box.setSelectionRange(pos, pos); }
+  });
   $('#view').addEventListener('click', (ev) => {
     const btn = ev.target.closest('button');
     if (!btn) return;
@@ -397,6 +491,15 @@ function bind() {
       }
       return render();
     }
+    if (btn.dataset.gopen) {
+      state.view = 'group';
+      state.openG.add(btn.dataset.gopen);
+      save(KEYS.view, state.view);
+      render();
+      const el = [...document.querySelectorAll('[data-group]')].find((x) => x.dataset.group === btn.dataset.gopen);
+      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      return;
+    }
     if (btn.dataset.group) {
       const g = btn.dataset.group;
       if (state.openG.has(g)) state.openG.delete(g);
@@ -417,6 +520,7 @@ function bind() {
       if (!(state.data.tickers || []).some((s) => s.t === t)) return;
       state.view = 'ticker';
       state.filter = 'all';
+      state.q = '';
       state.openT.add(t);
       loadTicker(t);
       render();

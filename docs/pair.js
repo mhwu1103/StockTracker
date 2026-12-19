@@ -78,6 +78,8 @@ const MARKETS = {
     sub: (data) => `供應鏈上對得起來的日股與台股，並排看漲跌幅。
       日股在台北時間 8:00 開盤，比台股早一小時——<b>同一天、同一盤，不是隔夜領先</b>。
       兩邊資料都到 ${esc(data.asof)}。`,
+    fxNote: '上漲＝日圓變弱，反向讀',
+    lede: '日股台北 8:00 開盤、同一天同一盤，這是同業與上下游的對照，不是隔夜領先。',
     benchHint: `族群漲得比自己的大盤多才叫強。<b>美元日圓</b>那一格要反過來讀：
       它上漲＝日圓變弱，日廠報價競爭力上升，被動元件與工具機容易出現
       「日股漲、台股不跟」——紅色在那一格不代表好消息。`,
@@ -102,6 +104,8 @@ const MARKETS = {
       首爾在台北時間 8:00 開盤，比台股早一小時——<b>同一天、同一盤，不是隔夜領先</b>。
       而且韓股多半是<b>對手不是上游</b>：「韓漲台不跟」有時候不是台股落後，
       是那張單被搶走了。兩邊資料都到 ${esc(data.asof)}。`,
+    fxNote: '上漲＝韓元變弱，反向讀',
+    lede: '韓股台北 8:00 開盤、同一天同一盤；韓股多半是對手，「韓漲台不跟」有時是單被搶走，不一定是台股落後。',
     benchHint: `族群漲得比自己的大盤多才叫強——但 <b>KOSPI</b> 的前兩大權值就是
       三星電子與 SK 海力士，記憶體一動它就動，中小型的設備與材料要改跟
       <b>KOSDAQ</b> 比。<b>美元韓元</b>那一格要反過來讀：它上漲＝韓元變弱，
@@ -136,24 +140,26 @@ const M = MARKETS[MARKET];
 const state = {
   data: null,
   span: 1,             // 差距與排序看哪一段：0 昨日、1 週、2 月、3 季
-  closed: new Set(),   // 收起來的族群。預設全部展開——這一頁是拿來掃的
+  /*
+   * 展開的那一族。桌面上它畫在右邊那一欄，手機與平板上畫在那一列的正下方。
+   * undefined＝還沒點過：桌面預設展開排第一的那一族（右欄不該一開始就空著），
+   * 窄螢幕預設全收（一欄的版面上先給整張清單）。null＝點過又收起來了。
+   */
+  sel: undefined,
 };
 
 // 兩頁各記各的：在日股頁選了「季」，不該讓韓股頁也跟著換一欄
 const SPAN_KEY = `stocktracker.${MARKET}span`;
 
 /*
- * 窄螢幕只擺「當期 · 差距」，四個期間並排是桌面才放得下的東西。
- *
- * 欄位的增減在產生 HTML 的時候就決定，不是用 CSS 把欄 display: none——跟 app.js
- * 的 WIDE_MQ 同一個理由。這裡還多一層：族群那一列是 colspan，CSS 藏掉欄之後
- * colspan 仍然按原本的欄數要空間，表格不但沒變窄，反而多撐出 73px。
+ * 手機的斷點仍然留著：它決定的是要不要重畫（例如大盤格子的排法），
+ * 而展開的那一族畫在哪裡看下面的 STACK_MQ。
  */
 const NARROW_MQ = '(max-width: 767px)';
-const narrow = () => window.matchMedia(NARROW_MQ).matches;
 
-/** 這次要畫哪幾個期間欄，回傳的是 spans 的索引。 */
-const spanCols = () => (narrow() ? [state.span] : state.data.spans.map((_, i) => i));
+/** 版面疊成一欄（< 1024px）：展開的那一族改畫在清單裡、那一列底下。 */
+const STACK_MQ = '(max-width: 1023px)';
+const stacked = () => window.matchMedia(STACK_MQ).matches;
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -187,44 +193,9 @@ function gapOf(g) {
   return (f === null || f === undefined || t === null || t === undefined) ? null : t - f;
 }
 
-/*
- * 背離橫條的滿格基準：全表絕對差距的第 90 百分位，不是最大值。
- *
- * 用最大值的話尺會被離群值吃掉：某一週有一檔差距 31%，其餘 113 檔就全部擠在
- * 10px 以內（中位數 7px），橫條等於沒畫。改成 p90 之後中位數回到 20px 上下，
- * 代價是最極端的那一成會一起頂到滿格——它們之間要比大小得看數字。掃的是
- * 「誰脫隊」，那一成本來就都脫隊了。
- *
- * 不放進 state，因為它不是使用者選的東西，是這一次繪製的比例尺——每次 render
- * 依當下的期間重算。隨期間變是刻意的：昨日與季的波動差一個量級，共用一把尺
- * 會讓「昨日」那一欄的橫條全部縮成看不見的一點。
- *
- * 但不隨族群收合變動：收起一族就讓其他族的橫條跟著伸縮，會被讀成數字變了。
- */
-const GAP_PCTL = 0.9;
-let gapMax = 1;
-
-function computeGapMax() {
-  const mags = [];
-  for (const g of state.data.groups) {
-    for (const b of g.blocks) {
-      const fm = b.fxMed[state.span];
-      if (fm === null || fm === undefined) continue;
-      for (const r of b.tw) {
-        const v = (r.chg || [])[state.span];
-        if (v === null || v === undefined) continue;
-        mags.push(Math.abs(v - fm));
-      }
-    }
-  }
-  mags.sort((a, b) => a - b);
-  // 下限 1%：全表都貼在一起的那一天，尺不該把 0.1% 的差距放大成滿格。
-  gapMax = mags.length ? Math.max(1, mags[Math.floor(mags.length * GAP_PCTL)]) : 1;
-}
-
 function sortedGroups() {
   return state.data.groups.slice().sort((a, b) => {
-    const [x, y] = [a.twMed[state.span], b.twMed[state.span]];
+    const [x, y] = [gapOf(a), gapOf(b)];
     if (x === null || x === undefined) return 1;
     if (y === null || y === undefined) return -1;
     return y - x;
@@ -251,11 +222,9 @@ const intro = (data) => `<p class="pair-sub">${M.sub(data)}</p>`;
  */
 function controls(data) {
   const spanOpts = data.spans.map((label, i) => ({ value: String(i), label }));
-  return `<div class="pair-controls">
-    <label class="ctl">
-      <span>差距欄看哪個期間</span>
-      ${pills('span', spanOpts, String(state.span))}
-    </label>
+  return `<div class="pair-controls px-controls">
+    <div class="px-seg">${pills('span', spanOpts, String(state.span))}</div>
+    <span class="px-ctl-lab">差距欄與排序看哪個期間</span>
   </div>`;
 }
 
@@ -267,111 +236,135 @@ function controls(data) {
  */
 function benchCard(data) {
   if (!data.bench || !data.bench.length) return '';
+  /*
+   * 一格一個：大字是選的那一段，小字是價位與另外三段。
+   * 匯率那一格**不上色**：它上漲是本幣變弱，紅色在那一格不代表好消息，
+   * 塗成紅綠只會被讀反。
+   */
   const cells = data.bench.map((b) => {
-    const spans = data.spans.map((s, i) => {
-      const v = (b.chg || [])[i];
-      return `${esc(s)} <span class="${trend(v)}">${signedPct(v, 1)}</span>`;
-    }).join(' · ');
-    return `<div>
-      <div class="bname">${esc(b.n)}</div>
-      <div class="bval">${price(b)}</div>
-      <div class="bspans">${spans}</div>
+    const fx = /=X$/.test(b.t || '');
+    const v = (b.chg || [])[state.span];
+    const rest = data.spans.map((s, i) => {
+      if (i === state.span) return '';
+      const w = (b.chg || [])[i];
+      return `${esc(s)} <span class="${fx ? '' : trend(w)}">${signedPct(w, 1)}</span>`;
+    }).filter(Boolean).join(' · ');
+    return `<div class="px-tile${fx ? ' px-tile--fx' : ''}">
+      <span class="px-tile__lab">${esc(b.n)} <small>${esc(spanLabel())}</small></span>
+      <b class="${fx ? '' : trend(v)}">${signedPct(v, 2)}</b>
+      <span class="px-tile__sub">${price(b)}${fx ? ` · ${esc(M.fxNote)}` : ''}</span>
+      <span class="px-tile__sub">${rest}</span>
     </div>`;
   }).join('');
-  return `<div class="bench">${cells}</div>
+  return `<div class="px-tiles">${cells}</div>
     <p class="pair-hint">${M.benchHint}</p>`;
 }
 
-const chgCells = (row) => spanCols().map((i) => {
-  const v = (row.chg || [])[i];
-  return `<td class="${trend(v)}${i === state.span ? ' on' : ''}">${signedPct(v, 1)}</td>`;
-}).join('');
+/** 個股的四個期間，滑過去看得到（清單裡只擺選的那一段）。 */
+const spanTitle = (r) => state.data.spans
+  .map((s, i) => `${s} ${signedPct((r.chg || [])[i], 1)}`).join(' · ');
+
+const pp = (v) => (v === null || v === undefined ? '—' : `${v > 0 ? '+' : ''}${num(v, 1)}pp`);
 
 /*
- * 差距欄：數字後面跟一條橫條，長度是這一檔在全表裡的相對強弱。
- *
- * 一欄七十幾個帶正負號的百分比，要比大小得一個一個唸過去；橫條讓「誰特別脫隊」
- * 用掃的就看得到。顏色用 currentColor 跟著漲跌走，不另外配色——這一欄已經有
- * 紅綠了，橫條再挑一個顏色只會多一個要解讀的維度。
+ * 族群清單的一列：兩邊中位數、差距，以及一條以中線為零的橫條——往右是台股強、
+ * 往左是外股強。尺是全表族群差距的最大絕對值（族群只有二十來個，沒有個股那種
+ * 離群值問題）。
  */
-function gapCell(v) {
-  if (v === null || v === undefined) return '<td class="gap flat">—</td>';
-  const w = Math.min(72, Math.max(2, Math.round((Math.abs(v) / gapMax) * 72)));
-  return `<td class="gap ${trend(v)}">${signedPct(v, 1)}<span class="bar" style="width:${w}px"></span></td>`;
+function famRow(g, scale) {
+  const gap = gapOf(g);
+  const on = state.sel === g.name;
+  const w = gap === null ? 0 : Math.max(1, Math.round((Math.abs(gap) / scale) * 50));
+  const bar = gap === null ? '' : `<i class="${trend(gap)}" style="${gap >= 0 ? 'left:50%' : `right:50%`};width:${w}%"></i>`;
+  return `<button class="px-row${on ? ' is-on' : ''}" data-group="${esc(g.name)}" aria-expanded="${on}">
+    <span class="px-row__name"><span class="caret">${on ? '▾' : '▸'}</span>${esc(g.name)}</span>
+    <span class="px-row__n">${g.fxN} / ${g.twN}</span>
+    <span class="px-row__fx ${trend(g.fxMed[state.span])}">${signedPct(g.fxMed[state.span])}</span>
+    <span class="px-row__tw ${trend(g.twMed[state.span])}">${signedPct(g.twMed[state.span])}</span>
+    <span class="px-row__bar">${bar}</span>
+    <b class="px-row__gap ${trend(gap)}">${pp(gap)}</b>
+  </button>`;
 }
 
-const fxRow = (r) => `<tr class="s">
-    <td><span class="tag">${esc(M.tag)}</span><span class="nm">${esc(r.n)}</span>
-      <span class="cd">${esc(r.t)} · ${STARS[r.s] || ''}</span></td>
-    <td class="px">${price(r)}</td>
-    ${chgCells(r)}
-    <td class="gap flat">·</td>
-  </tr>`;
+const fxItem = (r) => `<li title="${esc(spanTitle(r))}">
+    <span class="px-tag">${esc(M.tag)}</span>
+    <span class="px-it__nm">${esc(r.n)}<small>${esc(r.t)} · ${price(r)} · ${STARS[r.s] || ''}</small></span>
+    <b class="${trend((r.chg || [])[state.span])}">${signedPct((r.chg || [])[state.span], 1)}</b>
+  </li>`;
 
-const twRow = (r, fxMed) => {
+const twItem = (r, fxMed) => {
   const v = (r.chg || [])[state.span];
-  const gap = (v === null || v === undefined || fxMed === null || fxMed === undefined)
-    ? null : v - fxMed;
-  return `<tr class="s t">
-    <td><a href="index.html#/stock/${esc(r.t)}"><span class="tag">台</span><span class="nm">${esc(r.n)}</span>
-      <span class="cd">${esc(r.t)}${r.val ? ` · ${num(r.val / 1e8, 0)} 億` : ''}</span></a></td>
-    <td class="px">${price(r)}</td>
-    ${chgCells(r)}
-    ${gapCell(gap)}
-  </tr>`;
+  const gap = (v === null || v === undefined || fxMed === null || fxMed === undefined) ? null : v - fxMed;
+  return `<li class="px-it--tw" title="${esc(spanTitle(r))}">
+    <span class="px-tag">台</span>
+    <a class="px-it__nm" href="index.html#/stock/${esc(r.t)}">${esc(r.n)}<small>${esc(r.t)} · ${price(r)}${r.val ? ` · ${num(r.val / 1e8, 0)} 億` : ''}</small></a>
+    <b class="${trend(v)}">${signedPct(v, 1)}<small class="${trend(gap)}">差 ${signedPct(gap, 1)}</small></b>
+  </li>`;
 };
 
 /*
- * 一個區塊：子族群的名字一列，接著這一塊的外股，再接著這一塊的台股。
- *
- * 區塊列的差距是兩邊中位數的差，跟族群列一樣不給橫條——橫條那把尺量的是個股，
- * 中位數擺上去會被當成同一個量級來比。
- *
- * 名字是空字串代表這一族沒切出任何子族群，整族就是一塊；那時不畫標題列，
- * 否則畫面上會多一條跟族群列講同一件事的空行。
+ * 一個區塊（子族群）：外股一欄、它的台股一欄並排。區塊差距是兩邊中位數的差。
+ * 名字是空字串代表這一族沒切子族群，整族就是一塊，不畫標題。
  */
-function blockRows(b, cols) {
+function blockCard(b) {
   const fm = b.fxMed[state.span];
   const tm = b.twMed[state.span];
-  const gap = (fm === null || fm === undefined || tm === null || tm === undefined)
-    ? null : tm - fm;
-  const head = b.name
-    ? `<tr class="b">
-        <td colspan="${cols}">${esc(b.name)}
-          <span class="sub">${esc(M.tag)} ${signedPct(fm)} · 台 ${signedPct(tm)}</span></td>
-        <td class="gap ${trend(gap)} on">${signedPct(gap, 1)}</td>
-      </tr>`
-    : '';
-  return head + b.fx.map(fxRow).join('')
-    + b.tw.map((r) => twRow(r, fm)).join('');
-}
-
-function groupRows(g) {
-  const gap = gapOf(g);
-  const open = !state.closed.has(g.name);
-  const cols = 2 + spanCols().length;
-  const head = `<tr class="g" data-group="${esc(g.name)}">
-      <td colspan="${cols}"><span class="caret">${open ? '▾' : '▸'}</span>${esc(g.name)}
-        <span class="sub">${esc(M.label)} ${signedPct(g.fxMed[state.span])}
-          · 台股 ${signedPct(g.twMed[state.span])}
-          · ${g.fxN} 檔${esc(M.label)}、${g.twN} 檔台股</span></td>
-      <td class="gap ${trend(gap)} on"><b>${signedPct(gap, 1)}</b></td>
-    </tr>`;
-  if (!open) return head;
-  return head + g.blocks.map((b) => blockRows(b, cols)).join('');
-}
-
-function table(groups) {
-  const head = ['<th>標的</th>', '<th>收盤</th>']
-    .concat(spanCols().map((i) => `<th${i === state.span ? ' class="on"' : ''}>${esc(state.data.spans[i])}</th>`))
-    .join('') + '<th class="on">差距</th>';
-
-  return `<div class="scroller">
-    <table class="pair">
-      <thead><tr>${head}</tr></thead>
-      <tbody>${groups.map(groupRows).join('')}</tbody>
-    </table>
+  const gap = (fm === null || fm === undefined || tm === null || tm === undefined) ? null : tm - fm;
+  return `<div class="px-block">
+    <div class="px-block__head"><b>${esc(b.name || '整族')}</b>
+      <span>${esc(M.tag)} <em class="${trend(fm)}">${signedPct(fm, 1)}</em> · 台 <em class="${trend(tm)}">${signedPct(tm, 1)}</em>
+      · 差距 <em class="${trend(gap)}">${pp(gap)}</em></span></div>
+    <div class="px-block__cols">
+      <ul>${b.fx.map(fxItem).join('') || '<li class="px-none">沒有對到的外股</li>'}</ul>
+      <ul>${b.tw.map((r) => twItem(r, fm)).join('') || '<li class="px-none">沒有對到的台股</li>'}</ul>
+    </div>
   </div>`;
+}
+
+function detailCard(g) {
+  if (!g) {
+    return `<section class="card px-detail"><h2>族群明細</h2>
+      <p class="lede px-empty">點左邊任何一族，看兩邊是哪幾檔。</p></section>`;
+  }
+  return `<section class="card px-detail">
+    <h2>${esc(g.name)} <small>展開 · ${esc(M.tag)} ${g.fxN} 檔 · 台 ${g.twN} 檔</small>
+      <span class="px-h2r">${esc(M.tag)} <em class="${trend(g.fxMed[state.span])}">${signedPct(g.fxMed[state.span])}</em>
+      · 台 <em class="${trend(g.twMed[state.span])}">${signedPct(g.twMed[state.span])}</em></span></h2>
+    ${g.why ? `<p class="px-why">${esc(g.why).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>')}</p>` : ''}
+    ${g.blocks.map(blockCard).join('')}
+  </section>`;
+}
+
+function famList(groups) {
+  const gaps = groups.map(gapOf).filter((v) => v !== null).map(Math.abs);
+  const scale = Math.max(1, ...gaps);
+  const sel = groups.find((g) => g.name === state.sel);
+  const rows = groups.map((g) => famRow(g, scale)
+    + (stacked() && sel === g ? `<div class="px-inline">${detailCard(g)}</div>` : '')).join('');
+  return `<section class="card px-list">
+    <h2>族群：${esc(M.label)} vs 台股 <small>${esc(spanLabel())}漲跌中位數 · 差距＝台股減${esc(M.label)} · 依差距排</small>
+      <span class="px-h2r">兩邊都到 ${esc(state.data.asof)}</span></h2>
+    <div class="px-row px-row--head">
+      <span>族群</span><span>${esc(M.tag)} / 台檔數</span><span>${esc(M.label)}</span><span>台股</span>
+      <span class="px-row__bar px-row__bar--head"><em>← ${esc(M.tag)}股強</em><em>台股強 →</em></span>
+      <span class="is-sort">差距 ▼</span>
+    </div>
+    ${rows}
+  </section>`;
+}
+
+/** 一句話：幾族台股比較強、兩頭各是誰。數字都是清單上已經有的。 */
+function ledeCard(groups) {
+  const withGap = groups.filter((g) => gapOf(g) !== null);
+  const twWin = withGap.filter((g) => gapOf(g) > 0);
+  const top = withGap[0];
+  const low = withGap[withGap.length - 1];
+  const name = (g) => `<b class="${trend(gapOf(g))}">${esc(g.name)}</b>`;
+  const parts = [`${withGap.length} 族裡有 <b>${twWin.length}</b> 族這一${esc(spanLabel())}台股漲得比${esc(M.label)}多。`];
+  if (top && gapOf(top) > 0) parts.push(`${name(top)} 台股領先 ${pp(gapOf(top))}`);
+  if (low && gapOf(low) < 0) parts.push(`${name(low)} ${esc(M.label)}領先 ${pp(-gapOf(low))}。`);
+  return `<section class="card takeaway px-lede"><h2>一句話</h2>
+    <p class="lede">${parts.join(parts.length === 3 ? '，' : '')} ${esc(M.lede)}</p></section>`;
 }
 
 /*
@@ -384,21 +377,19 @@ function howToRead(groups) {
   return `<details class="pair-note explain">
     <summary><h2>怎麼讀</h2></summary>
     <ul>
-      <li><b>收盤</b>是股價不是百分比——兩邊的幣別不一樣，不能互相比較。
-        右邊四欄才是漲跌幅 %。</li>
+      <li>代號旁邊的<b>收盤</b>是股價不是百分比——兩邊的幣別不一樣，不能互相比較。</li>
       <li>期間用<b>交易日</b>回推：昨日 1 日、週 5 日、月 21 日、季 63 日。</li>
       <li><b>紅漲綠跌</b>，照台股與${esc(M.label)}的慣例。名稱左邊的色條與那一個字是國別不是漲跌：
-        磚紅是<b>${esc(M.tag)}</b>、藍是<b>台</b>。</li>
+        磚紅是<b>${esc(M.tag)}</b>、藍是<b>台</b>。大盤那一排的匯率不上色，要反過來讀。</li>
       <li>每一族按<b>子族群</b>分塊：一塊是「這幾檔${esc(M.label)} → 對得上的這幾檔台股」，
-        ${esc(M.label)}在上、它的台股緊接在下。「<b>對到整族</b>」那一塊裝的是對照表只標在族群層、
+        ${esc(M.label)}在左、它的台股在右（手機上下疊）。「<b>對到整族</b>」那一塊裝的是對照表只標在族群層、
         沒有指定子族的${esc(M.label)}。</li>
-      <li><b>差距</b>是這一檔台股減去<b>同一塊裡${esc(M.label)}的中位數</b>：正值代表它走得比
+      <li>台股每一檔下面的<b>差</b>是這一檔台股減去<b>同一塊裡${esc(M.label)}的中位數</b>：正值代表它走得比
         那一段${esc(M.label)}強，負值代表落後。減的是自己那一塊，不是整族。</li>
-      <li><b>橫條</b>的長度是它在整張表裡的相對大小。尺以第 90 百分位為滿格，
-        所以最極端的那一成會一起頂到底——要分它們得看數字。</li>
-      <li>族群列與區塊列上的是兩邊中位數的差，<b>不給橫條</b>：那跟個股那一欄不是同一把尺。
-        ${groups.length} 個族群依台股的漲跌排序，跌最多的在最下面；
-        <b>點族群那一列可以收起來</b>。</li>
+      <li>族群清單與區塊標題上的<b>差距</b>是兩邊中位數的差。清單的<b>橫條</b>以那一段
+        差距最大的那一族為滿格。${groups.length} 個族群依<b>差距</b>排，台股領先最多的在最上面；中線右邊的橫條是台股強、
+        左邊是${esc(M.label)}強。<b>點族群那一列看兩邊的成分股</b>（桌面在右邊，手機在那一列底下），
+        再點一次收起來。個股只擺選的那一段，<b>滑過去看得到四個期間</b>。</li>
     </ul>
   </details>`;
 }
@@ -424,8 +415,9 @@ function methodNote(data) {
 
 function render() {
   const data = state.data;
-  computeGapMax();
   const groups = sortedGroups();
+  if (state.sel === undefined && !stacked() && groups.length) state.sel = groups[0].name;
+  const sel = groups.find((g) => g.name === state.sel) || null;
 
   $('#meta').textContent = `${M.label}與台股都到 ${data.asof}`
     + ` · ${groups.length} 個族群 · 差距看${spanLabel()}`;
@@ -434,7 +426,10 @@ function render() {
     ${intro(data)}
     ${controls(data)}
     ${benchCard(data)}
-    ${table(groups)}
+    <div class="px-grid">
+      ${famList(groups)}
+      <aside class="px-side">${stacked() ? '' : detailCard(sel)}${ledeCard(groups)}</aside>
+    </div>
     ${howToRead(groups)}
     ${methodNote(data)}`;
 }
@@ -450,15 +445,22 @@ document.addEventListener('click', (ev) => {
     render();
     return;
   }
-  const grp = ev.target.closest('tr.g');
+  const grp = ev.target.closest('.px-row[data-group]');
   if (grp) {
     const name = grp.dataset.group;
-    state.closed.has(name) ? state.closed.delete(name) : state.closed.add(name);
+    state.sel = state.sel === name ? null : name;
     render();
+    if (stacked() && state.sel) {
+      const row = [...document.querySelectorAll('.px-row[data-group]')].find((el) => el.dataset.group === name);
+      if (row) row.scrollIntoView({ block: 'nearest' });
+    }
   }
 });
 
 window.matchMedia(NARROW_MQ).addEventListener('change', () => {
+  if (state.data) render();
+});
+window.matchMedia(STACK_MQ).addEventListener('change', () => {
   if (state.data) render();
 });
 
