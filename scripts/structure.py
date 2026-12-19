@@ -122,13 +122,19 @@ class StructureTracker:
         """這一天沒有四價檔（回補還沒補到）：連續性就斷在這裡。"""
         self.codes.clear()
 
-    def feed(self, prices: dict) -> dict:
+    def feed(self, prices: dict, factors: dict | None = None) -> dict:
         """`prices` 是 code -> [開, 高, 低, 收]，回傳 code -> 當日結構。
+
+        `factors` 是今天除權息的 code -> 參考價 ÷ 前收盤（exright/）。存著的價位（K 棒、樞紐、
+        被突破的前高、突破後的極值、昨收）全部乘上它，換算成今天的價位，除息的跳空才不會被當成
+        破位；還原後單日還差超過 ±20% 的（分割、減資，不在除權息表裡）一樣整段換算，
+        跟 gooaye.Prices 同一套規則。
 
         回傳值的 `s` 是 {k: [dir, phase, age, pdays, ref, trend]}，
         `pivots` 是今天剛確認的樞紐 [(k, 幾根之前, 'h'/'l', 價)]。
         """
         self.seq += 1
+        factors = factors or {}
         out = {}
         for code, price in prices.items():
             bar = self._bar(price)
@@ -138,9 +144,28 @@ class StructureTracker:
             if state is None or state["seq"] != self.seq - 1:
                 state = self._new_state()
                 self.codes[code] = state
+            prev = state["prev"]
+            f = factors.get(code, 1.0)
+            if prev and not 0.8 < bar[2] / (prev * f) < 1.25:
+                f = bar[2] / prev
+            if prev and f != 1.0:
+                self._rescale(state, f)
             state["seq"] = self.seq
             out[code] = self._step(state, bar)
         return out
+
+    @staticmethod
+    def _rescale(state, f: float) -> None:
+        """把存著的價位全部乘上 f（除權息、分割、減資之後換算成新的價位）。"""
+        state["prev"] *= f
+        state["bars"] = deque(((h * f, l * f, c * f) for h, l, c in state["bars"]),
+                              maxlen=state["bars"].maxlen)
+        for ks in state["k"].values():
+            for side in ("highs", "lows"):
+                ks[side] = deque(((i, p * f) for i, p in ks[side]), maxlen=ks[side].maxlen)
+            for key in ("ref", "ext"):
+                if ks[key] is not None:
+                    ks[key] *= f
 
     @staticmethod
     def _bar(price):

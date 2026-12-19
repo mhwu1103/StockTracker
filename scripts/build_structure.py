@@ -50,6 +50,17 @@ def load_prices(date_iso: str, market: str):
             for code, close in raw["c"].items()}
 
 
+def load_factors() -> dict:
+    """日期 -> {代號: 參考價 ÷ 前收盤}，exright/ 每年一個檔。"""
+    out = {}
+    for path in sorted((twse.DATA_DIR / "exright").glob("*.json")):
+        for code, events in twse.read_json(path).items():
+            for date_iso, factor in events:
+                day = out.setdefault(date_iso, {})
+                day[code] = day.get(code, 1.0) * factor
+    return out
+
+
 def pct(close, prev):
     """漲跌幅（%）。沒有昨收（第一天、剛上市）就回 None，不要填 0 假裝平盤。"""
     if prev in (None, 0):
@@ -76,16 +87,18 @@ def main() -> int:
     written = rewritten = 0
     covered = {}                     # date -> 這一天算得出結構的檔數
 
+    factors = load_factors()
     for date_iso in dates:
         rows = {}
         today_close = {}
+        fac = factors.get(date_iso, {})
         for market in MARKETS:
             prices = load_prices(date_iso, market)
             if prices is None:
                 # 這個市場今天沒有四價檔：連續性斷在這裡，樞紐要從頭數
                 trackers[market].reset()
                 continue
-            result = trackers[market].feed(prices)
+            result = trackers[market].feed(prices, fac)
             for code, out in result.items():
                 if code not in wanted:
                     continue
@@ -93,8 +106,9 @@ def main() -> int:
                 today_close[code] = close
                 seen[code] = [structure.name_of(code, names), market,
                               structure.industry_of(code, industries)]
+                prev = prev_close.get(code)
                 rows[code] = [*out["s"][3], *out["s"][5],
-                              twse.trim(close), pct(close, prev_close.get(code))]
+                              twse.trim(close), pct(close, prev * fac.get(code, 1.0) if prev else None)]
 
         prev_close.update(today_close)
         if not rows:
